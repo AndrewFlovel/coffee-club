@@ -1,0 +1,25 @@
+"""Test settings isolating pytest runs from local .env production databases."""
+
+import os
+
+from .settings import *  # noqa: F403
+from .settings import env
+
+SECRET_KEY = "test-only-secret-key"
+DEBUG = False
+ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
+
+test_database_url = os.environ.get("TEST_DATABASE_URL", "").strip()
+if test_database_url:
+    DATABASES = {"default": env.db_url_config(test_database_url)}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
+
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.MD5PasswordHasher",
+]

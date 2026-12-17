@@ -1,0 +1,30 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Django / Local data
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+secrets/
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
