@@ -71,17 +71,17 @@ flowchart LR
 **Goal:** Seed the workspace's default group via migration, verify Firebase ID tokens via `FirebaseBearerAuth`, auto-provision `UserProfile` records, and expose profile endpoints.
 
 ### Tasks
-- [ ] Define `Group` (`coffee_group`) and `UserProfile` (`coffee_userprofile`) in `src/coffee/models.py` with `UUIDField` primary keys and `default_group = ForeignKey(Group, on_delete=models.PROTECT)`.
-- [ ] Generate initial schema migration (`0001_initial.py`) and a reversible Django data migration (`0002_seed_default_group.py`) creating `Group(name="Default Coffee Club", slug="default-coffee-club")`.
-- [ ] Implement `src/coffee/auth.py`:
+- [x] Define `Group` (`coffee_group`) and `UserProfile` (`coffee_userprofile`) in `src/coffee/models.py` with `UUIDField` primary keys and `default_group = ForeignKey(Group, on_delete=models.PROTECT)`.
+- [x] Generate initial schema migration (`0001_initial.py`) and a reversible Django data migration (`0002_seed_default_group.py`) creating `Group(name="Default Coffee Club", slug="default-coffee-club")`.
+- [x] Implement `src/coffee/auth.py`:
   - Initialize `firebase_admin` cleanly using `FIREBASE_PROJECT_ID` / ADC (`GOOGLE_APPLICATION_CREDENTIALS` locally or Cloud Run service account in GCP).
   - Implement `FirebaseBearerAuth(HttpBearer)` calling `firebase_admin.auth.verify_id_token(token, check_revoked=True)`, raising `HttpError(401, "Invalid or expired Firebase token")` on invalid/expired/revoked tokens.
   - Auto-provision `UserProfile` via `get_or_create(firebase_uid=...)`, assigning the seeded `"default-coffee-club"` group and setting `request.auth = user_profile`.
   - Add a helper to derive `display_name` from a verbose/humanized version of the email local-part (replacing `.`, `_`, and `-` with spaces and title-casing, e.g., `andres.flores@example.com` -> `"Andres Flores"`) whenever the Firebase token lacks a `name` claim.
-- [ ] Define `GroupOut`, `UserSummaryOut`, `UserProfileOut`, and `UserProfileUpdateIn` in `src/coffee/schemas.py`.
-- [ ] Implement `GET /api/v1/me` and `PATCH /api/v1/me` (updating `display_name` and `avatar_url`) in `src/coffee/api.py`.
-- [ ] Register `Group` and `UserProfile` in `src/coffee/admin.py`.
-- [ ] Create reusable mocked Firebase auth test fixtures in `src/coffee/tests/conftest.py` and tests in `src/coffee/tests/test_auth_and_profile.py`.
+- [x] Define `GroupOut`, `UserSummaryOut`, `UserProfileOut`, and `UserProfileUpdateIn` in `src/coffee/schemas.py`.
+- [x] Implement `GET /api/v1/me` and `PATCH /api/v1/me` (updating `display_name` and `avatar_url`) in `src/coffee/api.py`.
+- [x] Register `Group` and `UserProfile` in `src/coffee/admin.py`.
+- [x] Create reusable mocked Firebase auth test fixtures in `src/coffee/tests/conftest.py` and tests in `src/coffee/tests/test_auth_and_profile.py`.
 
 ### Files Created / Updated
 - `src/coffee/models.py`, `src/coffee/migrations/0001_initial.py`, `src/coffee/migrations/0002_seed_default_group.py`

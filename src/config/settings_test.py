@@ -23,3 +23,6 @@ else:
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.MD5PasswordHasher",
 ]
+
+FIREBASE_PROJECT_ID = "test-firebase-project"
+GOOGLE_APPLICATION_CREDENTIALS = ""

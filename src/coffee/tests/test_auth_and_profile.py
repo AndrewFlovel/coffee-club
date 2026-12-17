@@ -1,0 +1,370 @@
+"""Tests for Group/UserProfile models, Firebase auth, and /api/v1/me endpoints."""
+
+from importlib import import_module
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.apps import apps
+from django.contrib import admin
+from django.db.models import ProtectedError
+from firebase_admin import auth as firebase_auth
+
+from coffee.auth import get_firebase_app, humanize_email_local_part
+from coffee.models import DEFAULT_GROUP_NAME, DEFAULT_GROUP_SLUG, Group, UserProfile
+
+
+@pytest.mark.django_db
+def test_models_use_default_coffee_table_names():
+    assert Group._meta.db_table == "coffee_group"
+    assert UserProfile._meta.db_table == "coffee_userprofile"
+
+
+@pytest.mark.django_db
+def test_default_group_is_seeded_by_migration(default_group):
+    assert default_group.slug == DEFAULT_GROUP_SLUG
+    assert default_group.name == DEFAULT_GROUP_NAME
+
+
+@pytest.mark.django_db
+def test_seed_migration_is_idempotent_and_reversible():
+    seed_migration = import_module("coffee.migrations.0002_seed_default_group")
+
+    seed_migration.seed_default_group(apps, None)
+    assert Group.objects.filter(slug=DEFAULT_GROUP_SLUG).count() == 1
+
+    seed_migration.unseed_default_group(apps, None)
+    assert Group.objects.filter(slug=DEFAULT_GROUP_SLUG).count() == 0
+
+    seed_migration.seed_default_group(apps, None)
+    assert Group.objects.filter(slug=DEFAULT_GROUP_SLUG).count() == 1
+
+
+@pytest.mark.django_db
+def test_group_deletion_is_protected_when_profiles_exist(default_group):
+    UserProfile.objects.create(
+        firebase_uid="uid-protected",
+        email="protected@example.com",
+        display_name="Protected User",
+        default_group=default_group,
+    )
+
+    with pytest.raises(ProtectedError):
+        default_group.delete()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("method", ["get", "patch"])
+def test_me_requires_authorization_header(client, method):
+    response = getattr(client, method)("/api/v1/me")
+    assert response.status_code == 401
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "auth_header",
+    [
+        "Basic dXNlcjpwYXNz",
+        "Bearer ",
+        "Bearer",
+    ],
+)
+def test_me_rejects_malformed_or_empty_bearer_headers(client, mock_firebase_auth, auth_header):
+    response = client.get("/api/v1/me", HTTP_AUTHORIZATION=auth_header)
+    assert response.status_code == 401
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "exc",
+    [
+        firebase_auth.InvalidIdTokenError("invalid"),
+        firebase_auth.ExpiredIdTokenError("expired", cause=None),
+        firebase_auth.RevokedIdTokenError("revoked"),
+        firebase_auth.UserDisabledError("disabled"),
+        ValueError("malformed token"),
+    ],
+)
+def test_me_returns_401_for_invalid_expired_revoked_or_disabled_tokens(
+    client, mock_firebase_auth, exc
+):
+    mock_firebase_auth.register_error("bad-token", exc)
+
+    response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer bad-token")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid or expired Firebase token"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"email": "missing.uid@example.com"},
+        {"uid": "uid-no-email"},
+        {"uid": "", "email": "empty.uid@example.com"},
+        {"uid": "uid-blank-email", "email": "   "},
+    ],
+)
+def test_me_returns_401_when_token_lacks_uid_or_email(client, mock_firebase_auth, claims):
+    mock_firebase_auth.register_token("incomplete-token", claims)
+
+    response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer incomplete-token")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid or expired Firebase token"}
+
+
+@pytest.mark.django_db
+def test_me_returns_503_when_certificate_fetch_fails(client, mock_firebase_auth):
+    mock_firebase_auth.register_error(
+        "cert-error-token",
+        firebase_auth.CertificateFetchError("Google certs unreachable", cause=None),
+    )
+
+    response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer cert-error-token")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Authentication service unavailable"}
+
+
+@pytest.mark.django_db
+def test_first_authenticated_request_provisions_profile_with_claims(
+    client, mock_firebase_auth, auth_headers_factory, default_group
+):
+    headers = auth_headers_factory(
+        uid="fB9xK2mQpL7vR4nW8tY1zA3cE6hJ",
+        email="Andres.Flores@example.com",
+        name="Andres Flores",
+        picture="https://lh3.googleusercontent.com/a/example-avatar",
+        token="andres-token",
+    )
+
+    response = client.get("/api/v1/me", **headers)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["firebase_uid"] == "fB9xK2mQpL7vR4nW8tY1zA3cE6hJ"
+    assert payload["email"] == "andres.flores@example.com"
+    assert payload["display_name"] == "Andres Flores"
+    assert payload["avatar_url"] == "https://lh3.googleusercontent.com/a/example-avatar"
+    assert payload["default_group"] == {
+        "id": str(default_group.id),
+        "name": DEFAULT_GROUP_NAME,
+        "slug": DEFAULT_GROUP_SLUG,
+    }
+    assert "created_at" in payload
+    assert "updated_at" in payload
+
+    assert len(mock_firebase_auth.calls) == 1
+    called_token, called_kwargs = mock_firebase_auth.calls[0]
+    assert called_token == "andres-token"
+    assert called_kwargs["check_revoked"] is True
+    assert UserProfile.objects.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("email", "name_claim", "expected_display_name"),
+    [
+        ("andres.flores@example.com", None, "Andres Flores"),
+        ("mary_jane-watson@example.com", None, "Mary Jane Watson"),
+        ("a..b__c--d@example.com", None, "A B C D"),
+        ("john.doe@example.com", "   ", "John Doe"),
+    ],
+)
+def test_display_name_falls_back_to_humanized_email_local_part(
+    client, auth_headers_factory, email, name_claim, expected_display_name
+):
+    headers = auth_headers_factory(
+        uid=f"uid-{email}",
+        email=email,
+        name=name_claim,
+    )
+
+    response = client.get("/api/v1/me", **headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["display_name"] == expected_display_name
+    assert data["avatar_url"] is None
+
+
+def test_humanize_email_local_part_handles_punctuation_only_local_part():
+    assert humanize_email_local_part("...@example.com") == "..."
+    assert humanize_email_local_part("@example.com") == "Coffee Club Member"
+
+
+@pytest.mark.django_db
+def test_subsequent_requests_reuse_existing_profile_and_preserve_edits(
+    client, auth_headers_factory
+):
+    headers = auth_headers_factory(
+        uid="uid-reuse",
+        email="reuse.user@example.com",
+        name="Original Name",
+        picture="https://example.com/original.png",
+    )
+
+    first = client.get("/api/v1/me", **headers)
+    assert first.status_code == 200
+    profile_id = first.json()["id"]
+
+    patched = client.patch(
+        "/api/v1/me",
+        data={"display_name": "Custom Name"},
+        content_type="application/json",
+        **headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["display_name"] == "Custom Name"
+
+    second = client.get("/api/v1/me", **headers)
+    assert second.status_code == 200
+    assert second.json()["id"] == profile_id
+    assert second.json()["display_name"] == "Custom Name"
+    assert UserProfile.objects.filter(firebase_uid="uid-reuse").count() == 1
+
+
+@pytest.mark.django_db
+def test_patch_me_updates_fields_independently_and_allows_clearing_avatar(client, alice_headers):
+    initial = client.get("/api/v1/me", **alice_headers).json()
+
+    # Update display_name only
+    res_name = client.patch(
+        "/api/v1/me",
+        data={"display_name": "  Alice Updated  "},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert res_name.status_code == 200
+    assert res_name.json()["display_name"] == "Alice Updated"
+    assert res_name.json()["avatar_url"] == initial["avatar_url"]
+
+    # Update avatar_url only
+    res_avatar = client.patch(
+        "/api/v1/me",
+        data={"avatar_url": "https://cdn.example.com/new-avatar.jpg"},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert res_avatar.status_code == 200
+    assert res_avatar.json()["display_name"] == "Alice Updated"
+    assert res_avatar.json()["avatar_url"] == "https://cdn.example.com/new-avatar.jpg"
+
+    # Update both
+    res_both = client.patch(
+        "/api/v1/me",
+        data={
+            "display_name": "Alice Final",
+            "avatar_url": "https://cdn.example.com/final.png",
+        },
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert res_both.status_code == 200
+    assert res_both.json()["display_name"] == "Alice Final"
+    assert res_both.json()["avatar_url"] == "https://cdn.example.com/final.png"
+
+    # Clear avatar_url explicitly with null
+    res_clear = client.patch(
+        "/api/v1/me",
+        data={"avatar_url": None},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert res_clear.status_code == 200
+    assert res_clear.json()["display_name"] == "Alice Final"
+    assert res_clear.json()["avatar_url"] is None
+
+    # Empty patch payload is a safe no-op
+    res_noop = client.patch(
+        "/api/v1/me",
+        data={},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert res_noop.status_code == 200
+    assert res_noop.json()["display_name"] == "Alice Final"
+    assert res_noop.json()["avatar_url"] is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"display_name": "   "},
+        {"display_name": ""},
+        {"display_name": None},
+        {"display_name": "x" * 151},
+        {"avatar_url": "not-a-url"},
+        {"avatar_url": "javascript:alert(1)"},
+        {"avatar_url": f"https://example.com/{'a' * 190}"},
+    ],
+)
+def test_patch_me_rejects_invalid_inputs_with_422(client, alice_headers, payload):
+    response = client.patch(
+        "/api/v1/me",
+        data=payload,
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert response.status_code == 422
+
+
+def test_get_firebase_app_initializes_from_inline_json_path_or_adc(settings):
+    json_creds = '{"type": "service_account", "project_id": "demo"}'
+    settings.GOOGLE_APPLICATION_CREDENTIALS = json_creds
+    settings.FIREBASE_PROJECT_ID = "coffee-proj"
+
+    with (
+        patch("coffee.auth.firebase_admin.get_app", side_effect=ValueError("uninitialized")),
+        patch("coffee.auth.credentials.Certificate", return_value="json-cert") as cert_mock,
+        patch("coffee.auth.firebase_admin.initialize_app", return_value="app-1") as init_mock,
+    ):
+        assert get_firebase_app() == "app-1"
+        cert_mock.assert_called_once_with({"type": "service_account", "project_id": "demo"})
+        init_mock.assert_called_once_with(
+            credential="json-cert", options={"projectId": "coffee-proj"}
+        )
+
+    settings.GOOGLE_APPLICATION_CREDENTIALS = "/secrets/firebase.json"
+    with (
+        patch("coffee.auth.firebase_admin.get_app", side_effect=ValueError("uninitialized")),
+        patch("coffee.auth.credentials.Certificate", return_value="path-cert") as cert_mock,
+        patch("coffee.auth.firebase_admin.initialize_app", return_value="app-2") as init_mock,
+    ):
+        assert get_firebase_app() == "app-2"
+        cert_mock.assert_called_once_with("/secrets/firebase.json")
+        init_mock.assert_called_once_with(
+            credential="path-cert", options={"projectId": "coffee-proj"}
+        )
+
+    settings.GOOGLE_APPLICATION_CREDENTIALS = ""
+    settings.FIREBASE_PROJECT_ID = ""
+    with (
+        patch("coffee.auth.firebase_admin.get_app", side_effect=ValueError("uninitialized")),
+        patch("coffee.auth.firebase_admin.initialize_app", return_value="app-3") as init_mock,
+    ):
+        assert get_firebase_app() == "app-3"
+        init_mock.assert_called_once_with(credential=None, options=None)
+
+    existing_app = MagicMock()
+    with patch("coffee.auth.firebase_admin.get_app", return_value=existing_app):
+        assert get_firebase_app() is existing_app
+
+
+def test_admin_registers_group_and_user_profile():
+    assert Group in admin.site._registry
+    assert UserProfile in admin.site._registry
+
+
+def test_openapi_schema_exposes_me_endpoints_with_bearer_auth(client):
+    schema = client.get("/api/v1/openapi.json").json()
+
+    assert "/api/v1/me" in schema["paths"]
+    me_ops = schema["paths"]["/api/v1/me"]
+    assert "get" in me_ops
+    assert "patch" in me_ops
+    assert "Profile" in me_ops["get"]["tags"]
+    assert "Profile" in me_ops["patch"]["tags"]
+    assert "FirebaseBearerAuth" in schema["components"]["securitySchemes"]
