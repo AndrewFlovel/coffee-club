@@ -26,3 +26,5 @@ PASSWORD_HASHERS = [
 
 FIREBASE_PROJECT_ID = "test-firebase-project"
 GOOGLE_APPLICATION_CREDENTIALS = ""
+SUPABASE_URL = "https://test-project.supabase.co"
+SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key"

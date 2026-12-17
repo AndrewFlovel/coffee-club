@@ -100,13 +100,13 @@ flowchart LR
 **Goal:** Enable direct client uploads to Supabase Storage (`coffee-bags` and `brew-logs`) before implementing Coffee and Brew endpoints that store `{bucket}/{object_path}` values.
 
 ### Tasks
-- [ ] Implement `src/coffee/services/storage.py` using `supabase-py` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`):
+- [x] Implement `src/coffee/services/storage.py` using `supabase-py` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`):
   - Validate `bucket` (`Literal["coffee-bags", "brew-logs"]`) and `content_type` (`"image/jpeg"`, `"image/png"`, `"image/webp"`).
   - Generate a server-side UUID `object_path` (`{uuid}.{ext}`) mapped from `content_type`, ignoring untrusted client filename/path segments to prevent path traversal.
   - Call `storage.from_(bucket).create_signed_upload_url(object_path)` and return `{"signed_url": ..., "token": ..., "object_path": object_path, "path": f"{bucket}/{object_path}"}`.
-- [ ] Define `SignedUploadIn` and `SignedUploadOut` schemas in `src/coffee/schemas.py`.
-- [ ] Implement `POST /api/v1/uploads/signed-url` protected by `FirebaseBearerAuth` in `src/coffee/api.py`.
-- [ ] Add `src/coffee/tests/test_uploads.py` mocking the Supabase client to verify signed URL responses, `{bucket}/{object_path}` formatting, filename sanitization, and `422` validation on invalid buckets or MIME types.
+- [x] Define `SignedUploadIn` and `SignedUploadOut` schemas in `src/coffee/schemas.py`.
+- [x] Implement `POST /api/v1/uploads/signed-url` protected by `FirebaseBearerAuth` in `src/coffee/api.py`.
+- [x] Add `src/coffee/tests/test_uploads.py` mocking the Supabase client to verify signed URL responses, `{bucket}/{object_path}` formatting, filename sanitization, and `422` validation on invalid buckets or MIME types.
 
 ### Files Created / Updated
 - `src/coffee/services/{__init__.py, storage.py}`

@@ -2,10 +2,12 @@
 
 from django.http import HttpRequest
 from ninja import NinjaAPI
+from ninja.errors import HttpError
 
 from coffee.auth import FirebaseBearerAuth
 from coffee.models import UserProfile
-from coffee.schemas import UserProfileOut, UserProfileUpdateIn
+from coffee.schemas import SignedUploadIn, SignedUploadOut, UserProfileOut, UserProfileUpdateIn
+from coffee.services.storage import StorageServiceError, create_signed_upload_url
 
 api = NinjaAPI(
     title="Specialty Coffee Group Tracker API",
@@ -39,3 +41,23 @@ def update_me(request: HttpRequest, payload: UserProfileUpdateIn) -> UserProfile
         profile.save(update_fields=[*changed_fields, "updated_at"])
 
     return profile
+
+
+@api.post("/uploads/signed-url", response=SignedUploadOut, tags=["Uploads"])
+def create_signed_upload(request: HttpRequest, payload: SignedUploadIn) -> SignedUploadOut:
+    """Generate a short-lived signed upload URL for direct Supabase Storage uploads."""
+    try:
+        result = create_signed_upload_url(
+            bucket=payload.bucket,
+            content_type=payload.content_type,
+            filename=payload.filename,
+        )
+    except StorageServiceError as exc:
+        raise HttpError(503, "Media upload service unavailable") from exc
+
+    return SignedUploadOut(
+        signed_url=result.signed_url,
+        token=result.token,
+        object_path=result.object_path,
+        path=result.path,
+    )
