@@ -3,7 +3,21 @@
 from datetime import date
 from uuid import UUID
 
-from django.db.models import Max, Min, ProtectedError, QuerySet
+from django.db.models import (
+    Avg,
+    Count,
+    Exists,
+    Max,
+    Min,
+    OuterRef,
+    Prefetch,
+    ProtectedError,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+)
+from django.db.models.functions import Coalesce
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils import translation
@@ -18,7 +32,14 @@ from coffee.i18n import (
     get_error_message,
     resolve_request_language,
 )
-from coffee.models import BrewRound, CoffeeOfTheWeek, GrindSize, Language, UserProfile
+from coffee.models import (
+    BrewRound,
+    CoffeeOfTheWeek,
+    CupTasting,
+    GrindSize,
+    Language,
+    UserProfile,
+)
 from coffee.schemas import (
     ApiMetaOut,
     BrewRoundDetailOut,
@@ -33,6 +54,8 @@ from coffee.schemas import (
     CoffeeIn,
     CoffeeOut,
     CoffeePatchIn,
+    CupTastingOut,
+    CupTastingUpsertIn,
     ErrorOut,
     GrindSizeQuery,
     LanguageOptionOut,
@@ -58,8 +81,7 @@ def get_api_meta(request: HttpRequest) -> ApiMetaOut:
     active_lang = resolve_request_language(request)
     with translation.override(active_lang):
         grind_sizes = [
-            ChoiceOptionOut(value=value, label=str(label))
-            for value, label in GrindSize.choices
+            ChoiceOptionOut(value=value, label=str(label)) for value, label in GrindSize.choices
         ]
 
     return ApiMetaOut(
@@ -138,12 +160,35 @@ def _get_group_coffee_or_404(request: HttpRequest, coffee_id: UUID) -> CoffeeOfT
     )
 
 
-def _get_group_brew_or_404(request: HttpRequest, brew_id: UUID) -> BrewRound:
-    return get_object_or_404(
-        BrewRound.objects.select_related("logged_by"),
-        id=brew_id,
-        group_id=request.auth.default_group_id,
+def _annotate_brew_rounds(queryset: QuerySet[BrewRound]) -> QuerySet[BrewRound]:
+    return queryset.annotate(
+        total_cups=Coalesce(Sum("tastings__cup_count"), Value(0)),
+        tasting_count=Count("tastings", distinct=True),
+        average_rating=Avg("tastings__rating"),
     )
+
+
+def _brew_round_queryset(request: HttpRequest) -> QuerySet[BrewRound]:
+    return _annotate_brew_rounds(
+        BrewRound.objects.select_related("logged_by").filter(group_id=request.auth.default_group_id)
+    )
+
+
+def _get_group_brew_or_404(
+    request: HttpRequest,
+    brew_id: UUID,
+    *,
+    with_tastings: bool = False,
+) -> BrewRound:
+    queryset = _brew_round_queryset(request)
+    if with_tastings:
+        queryset = queryset.prefetch_related(
+            Prefetch(
+                "tastings",
+                queryset=CupTasting.objects.select_related("taster").order_by("created_at", "id"),
+            )
+        )
+    return get_object_or_404(queryset, id=brew_id)
 
 
 @api.get("/coffees", response=list[CoffeeOut], tags=["Coffees"])
@@ -190,14 +235,15 @@ def get_coffee_detail(
     normalized_search = _normalize_query_text(search)
     normalized_method = _normalize_query_text(method_name)
 
-    base_participated = BrewRound.objects.select_related("logged_by").filter(
+    tasted_by_user = CupTasting.objects.filter(
+        brew_round_id=OuterRef("pk"),
+        taster=request.auth,
+    )
+    base_participated = BrewRound.objects.filter(
         coffee=coffee,
         group_id=request.auth.default_group_id,
-        logged_by=request.auth,
-    )
-    available_methods = sorted(
-        base_participated.values_list("method_name", flat=True).distinct()
-    )
+    ).filter(Q(logged_by=request.auth) | Exists(tasted_by_user))
+    available_methods = sorted(base_participated.values_list("method_name", flat=True).distinct())
     available_grind_sizes = sorted(
         base_participated.values_list("grind_size", flat=True).distinct()
     )
@@ -208,7 +254,14 @@ def get_coffee_detail(
 
     filtered = base_participated
     if normalized_search is not None:
-        filtered = filtered.filter(method_name__icontains=normalized_search)
+        matching_tastings = CupTasting.objects.filter(
+            brew_round_id=OuterRef("pk"),
+        ).filter(
+            Q(flavor_notes__icontains=normalized_search) | Q(comments__icontains=normalized_search)
+        )
+        filtered = filtered.filter(
+            Q(method_name__icontains=normalized_search) | Exists(matching_tastings)
+        )
     if normalized_method is not None:
         filtered = filtered.filter(method_name__iexact=normalized_method)
     if grind_size is not None:
@@ -218,10 +271,10 @@ def get_coffee_detail(
     if to_date is not None:
         filtered = filtered.filter(brew_date__lte=to_date)
 
-    participated_brews = [
-        BrewRoundOut.model_validate(brew)
-        for brew in filtered.order_by("-brew_date", "-created_at")
-    ]
+    annotated_filtered = _annotate_brew_rounds(filtered.select_related("logged_by")).order_by(
+        "-brew_date", "-created_at"
+    )
+    participated_brews = [BrewRoundOut.model_validate(brew) for brew in annotated_filtered]
 
     return CoffeeDetailOut(
         id=coffee.id,
@@ -308,9 +361,7 @@ def list_brews(
     brew_date: date | None = None,
 ) -> QuerySet[BrewRound]:
     """List brewing rounds for the authenticated user's group."""
-    queryset = BrewRound.objects.select_related("logged_by").filter(
-        group_id=request.auth.default_group_id
-    )
+    queryset = _brew_round_queryset(request)
     if coffee_id is not None:
         queryset = queryset.filter(coffee_id=coffee_id)
     if brew_date is not None:
@@ -339,7 +390,7 @@ def create_brew(request: HttpRequest, payload: BrewRoundIn) -> Status[BrewRound]
 @api.get("/brews/{brew_id}", response=BrewRoundDetailOut, tags=["Brews"])
 def get_brew_detail(request: HttpRequest, brew_id: UUID) -> BrewRound:
     """Retrieve a single brewing round and its tasting entries."""
-    return _get_group_brew_or_404(request, brew_id)
+    return _get_group_brew_or_404(request, brew_id, with_tastings=True)
 
 
 @api.patch("/brews/{brew_id}", response=BrewRoundOut, tags=["Brews"])
@@ -382,4 +433,39 @@ def delete_brew(request: HttpRequest, brew_id: UUID) -> Status[None]:
         raise HttpError(403, get_error_message("brew_delete_forbidden", request=request))
 
     brew_round.delete()
+    return Status(204, None)
+
+
+@api.put("/brews/{brew_id}/tastings/me", response=CupTastingOut, tags=["Tastings"])
+def upsert_my_tasting(
+    request: HttpRequest,
+    brew_id: UUID,
+    payload: CupTastingUpsertIn,
+) -> CupTasting:
+    """Create or update the authenticated user's combined tasting for a brew round."""
+    brew_round = _get_group_brew_or_404(request, brew_id)
+    tasting, _ = CupTasting.objects.update_or_create(
+        brew_round=brew_round,
+        taster=request.auth,
+        defaults={
+            "group_id": brew_round.group_id,
+            "cup_count": payload.cup_count,
+            "rating": payload.rating,
+            "flavor_notes": payload.flavor_notes,
+            "comments": payload.comments,
+        },
+    )
+    return tasting
+
+
+@api.delete("/brews/{brew_id}/tastings/me", response={204: None}, tags=["Tastings"])
+def delete_my_tasting(request: HttpRequest, brew_id: UUID) -> Status[None]:
+    """Delete the authenticated user's tasting entry for a brew round."""
+    brew_round = _get_group_brew_or_404(request, brew_id)
+    tasting = get_object_or_404(
+        CupTasting,
+        brew_round=brew_round,
+        taster=request.auth,
+    )
+    tasting.delete()
     return Status(204, None)

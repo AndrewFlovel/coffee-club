@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from coffee.models import BrewRound, CoffeeOfTheWeek, Group, UserProfile
+from coffee.models import BrewRound, CoffeeOfTheWeek, CupTasting, Group, UserProfile
 
 
 @admin.register(Group)
@@ -70,3 +70,25 @@ class BrewRoundAdmin(admin.ModelAdmin):
     )
     readonly_fields = ("id", "group", "dose_yield_ratio", "created_at", "updated_at")
     list_select_related = ("group", "coffee", "logged_by")
+
+
+@admin.register(CupTasting)
+class CupTastingAdmin(admin.ModelAdmin):
+    list_display = (
+        "brew_round",
+        "taster",
+        "cup_count",
+        "rating",
+        "group",
+        "created_at",
+        "updated_at",
+    )
+    list_filter = ("rating", "group", "created_at")
+    search_fields = (
+        "taster__display_name",
+        "taster__email",
+        "brew_round__method_name",
+        "comments",
+    )
+    readonly_fields = ("id", "group", "created_at", "updated_at")
+    list_select_related = ("group", "brew_round", "taster")

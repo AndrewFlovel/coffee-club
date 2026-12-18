@@ -196,21 +196,21 @@ flowchart LR
 **Goal:** Implement one combined tasting per user per brew round with DB constraints, wire live tasting aggregations into `BrewRoundOut` / `BrewRoundDetailOut`, and complete taster participation + search in `GET /coffees/{coffee_id}`.
 
 ### Tasks
-- [ ] Add `CupTasting` (`coffee_cuptasting`) to `src/coffee/models.py` (using `bilingual_lazy` `verbose_name`s via `coffee.i18n`) and generate migration `0006_cuptasting.py`:
+- [x] Add `CupTasting` (`coffee_cuptasting`) to `src/coffee/models.py` (using `bilingual_lazy` `verbose_name`s via `coffee.i18n`) and generate migration `0006_cuptasting.py`:
   - Denormalized `group = ForeignKey(Group, on_delete=models.CASCADE, related_name="cup_tastings")` synced in `CupTasting.save()` via `self.group_id = self.brew_round.group_id`.
   - `UniqueConstraint(fields=["brew_round", "taster"], name="unique_taster_per_brew_round")`.
   - Django 5.1+ `CheckConstraint(condition=Q(rating__gte=1) & Q(rating__lte=5), name="valid_tasting_rating_range")`.
   - Django 5.1+ `CheckConstraint(condition=Q(cup_count__gte=1), name="valid_cup_count_min")`.
-- [ ] Define `CupTastingUpsertIn` (validating `cup_count >= 1`, `1 <= rating <= 5`, clean string list for `flavor_notes`) and `CupTastingOut` in `src/coffee/schemas.py`.
-- [ ] Implement tasting endpoints in `src/coffee/api.py`:
+- [x] Define `CupTastingUpsertIn` (validating `cup_count >= 1`, `1 <= rating <= 5`, clean string list for `flavor_notes`) and `CupTastingOut` in `src/coffee/schemas.py`.
+- [x] Implement tasting endpoints in `src/coffee/api.py`:
   - `PUT /brews/{brew_id}/tastings/me`: upserts via `CupTasting.objects.update_or_create(brew_round=brew_round, taster=request.auth, defaults=...)` and returns `200: CupTastingOut`.
   - `DELETE /brews/{brew_id}/tastings/me`: deletes current user's tasting for that brew round and returns `204: No Content`.
-- [ ] Enrich `BrewRound` and `CoffeeDetailOut` queries in `src/coffee/api.py`:
+- [x] Enrich `BrewRound` and `CoffeeDetailOut` queries in `src/coffee/api.py`:
   - Annotate `BrewRound` querysets with `total_cups = Coalesce(Sum("tastings__cup_count"), 0)`, `tasting_count = Count("tastings")`, and `average_rating = Avg("tastings__rating")` (`null` when `0` tastings).
   - Populate `BrewRoundDetailOut.tastings` ordered deterministically.
   - Expand `GET /coffees/{coffee_id}` participation filter to `Q(logged_by=request.auth) | Q(tastings__taster=request.auth)` (using `.distinct()`), and match `?search=` across `method_name`, `tastings__flavor_notes`, and `tastings__comments`.
-- [ ] Register `CupTasting` in `src/coffee/admin.py`.
-- [ ] Add `src/coffee/tests/test_tastings.py` and expand `src/coffee/tests/test_models.py` for unique constraint enforcement, `condition=` DB check constraints, idempotent `PUT` updates, `422` rating bounds, aggregated `total_cups`/`average_rating`, and taster participation search/filtering on `GET /coffees/{coffee_id}`.
+- [x] Register `CupTasting` in `src/coffee/admin.py`.
+- [x] Add `src/coffee/tests/test_tastings.py` and expand `src/coffee/tests/test_models.py` for unique constraint enforcement, `condition=` DB check constraints, idempotent `PUT` updates, `422` rating bounds, aggregated `total_cups`/`average_rating`, and taster participation search/filtering on `GET /coffees/{coffee_id}`.
 
 ### Files Created / Updated
 - `src/coffee/models.py`, `src/coffee/migrations/0006_cuptasting.py`

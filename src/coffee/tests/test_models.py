@@ -12,6 +12,7 @@ from django.utils import translation
 from coffee.models import (
     BrewRound,
     CoffeeOfTheWeek,
+    CupTasting,
     GrindSize,
     Group,
     Language,
@@ -268,3 +269,118 @@ def test_brew_round_full_clean_validates_min_grams_and_grind_size(default_group)
     with pytest.raises(ValidationError) as exc_info:
         bad_grind.full_clean()
     assert "grind_size" in exc_info.value.message_dict
+
+
+@pytest.mark.django_db
+def test_cup_tasting_table_name_bilingual_labels_and_group_sync(default_group):
+    assert CupTasting._meta.db_table == "coffee_cuptasting"
+    assert str(CupTasting._meta.verbose_name) == "Cata de taza"
+    assert str(CupTasting._meta.verbose_name_plural) == "Catas de taza"
+    with translation.override("en"):
+        assert str(CupTasting._meta.verbose_name) == "Cup Tasting"
+        assert str(CupTasting._meta.verbose_name_plural) == "Cup Tastings"
+
+    other_group = Group.objects.create(name="Club Sur", slug="club-sur")
+    brewer, coffee_default = _seed_coffee_and_user(group=default_group)
+    coffee_other = CoffeeOfTheWeek.objects.create(
+        group=other_group,
+        origin="Nyeri, Kenya",
+        roaster="Tim Wendelboe",
+        varietal_or_process="SL28 / Washed",
+        roast_date=date(2026, 12, 11),
+        created_by=brewer,
+    )
+    brew_default = BrewRound.objects.create(
+        coffee=coffee_default,
+        brew_date=date(2026, 12, 16),
+        method_name="Hario V60",
+        grind_size=GrindSize.MEDIUM_FINE,
+        dose_grams=Decimal("15.00"),
+        yield_grams=Decimal("240.00"),
+        logged_by=brewer,
+    )
+    brew_other = BrewRound.objects.create(
+        coffee=coffee_other,
+        brew_date=date(2026, 12, 17),
+        method_name="AeroPress",
+        grind_size=GrindSize.FINE,
+        dose_grams=Decimal("16.00"),
+        yield_grams=Decimal("240.00"),
+        logged_by=brewer,
+    )
+
+    # Even if mismatched group is passed on create, save() syncs from brew_round.group
+    tasting = CupTasting.objects.create(
+        group=other_group,
+        brew_round=brew_default,
+        taster=brewer,
+        cup_count=2,
+        rating=5,
+        flavor_notes=["cítricos", "jazmín"],
+        comments="Clean and sweet",
+    )
+    assert tasting.group_id == default_group.id
+    assert str(tasting) == "Test Brewer - 5/5 (2)"
+
+    # Reassigning brew_round with update_fields=["brew_round"] also syncs group
+    tasting.brew_round = brew_other
+    tasting.save(update_fields=["brew_round"])
+    tasting.refresh_from_db()
+    assert tasting.group_id == other_group.id
+
+
+@pytest.mark.django_db
+def test_cup_tasting_unique_and_check_constraints_and_cascade(default_group):
+    brewer, coffee = _seed_coffee_and_user(group=default_group)
+    brew = BrewRound.objects.create(
+        coffee=coffee,
+        brew_date=date(2026, 12, 16),
+        method_name="Hario V60",
+        grind_size=GrindSize.MEDIUM_FINE,
+        dose_grams=Decimal("15.00"),
+        yield_grams=Decimal("240.00"),
+        logged_by=brewer,
+    )
+
+    tasting = CupTasting.objects.create(
+        brew_round=brew,
+        taster=brewer,
+        cup_count=1,
+        rating=4,
+    )
+
+    # UniqueConstraint(brew_round, taster)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CupTasting.objects.create(
+            brew_round=brew,
+            taster=brewer,
+            cup_count=2,
+            rating=5,
+        )
+
+    other_taster = UserProfile.objects.create(
+        firebase_uid="uid-other-taster",
+        email="other.taster@example.com",
+        display_name="Other Taster",
+        default_group=default_group,
+    )
+    for bad_kwargs in (
+        {"cup_count": 0, "rating": 4},
+        {"cup_count": 1, "rating": 0},
+        {"cup_count": 1, "rating": 6},
+    ):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            CupTasting.objects.create(
+                brew_round=brew,
+                taster=other_taster,
+                **bad_kwargs,
+            )
+
+        instance = CupTasting(brew_round=brew, taster=other_taster, **bad_kwargs)
+        with pytest.raises(ValidationError):
+            instance.full_clean()
+
+    # Deleting BrewRound cascades to CupTasting
+    tasting_id = tasting.id
+    brew.delete()
+    assert not CupTasting.objects.filter(id=tasting_id).exists()

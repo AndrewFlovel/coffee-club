@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from ninja import Schema
@@ -290,8 +290,55 @@ class BrewRoundOut(Schema):
     updated_at: datetime
 
 
+class CupTastingUpsertIn(Schema):
+    cup_count: int = Field(default=1, ge=1)
+    rating: int = Field(..., ge=1, le=5)
+    flavor_notes: list[str] = Field(default_factory=list)
+    comments: str = ""
+
+    @field_validator("cup_count", "rating", mode="before")
+    @classmethod
+    def reject_booleans(cls, value: object, info: ValidationInfo) -> object:
+        if isinstance(value, bool):
+            raise ValueError(f"{info.field_name} must be an integer")
+        return value
+
+    @field_validator("flavor_notes")
+    @classmethod
+    def clean_flavor_notes(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for note in value:
+            item = note.strip()
+            if not item:
+                continue
+            key = item.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(item)
+        return cleaned
+
+    @field_validator("comments")
+    @classmethod
+    def clean_comments(cls, value: str) -> str:
+        return value.strip()
+
+
+class CupTastingOut(Schema):
+    id: UUID
+    group_id: UUID
+    brew_round_id: UUID
+    taster: UserSummaryOut
+    cup_count: int
+    rating: int
+    flavor_notes: list[str]
+    comments: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class BrewRoundDetailOut(BrewRoundOut):
-    tastings: list[dict[str, Any]] = Field(default_factory=list)
+    tastings: list[CupTastingOut] = Field(default_factory=list)
 
 
 class CoffeeFiltersAppliedOut(Schema):

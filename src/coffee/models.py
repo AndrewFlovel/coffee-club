@@ -1,9 +1,10 @@
 """Django ORM models for Specialty Coffee Group Tracker."""
 
+import json
 import uuid
 from decimal import Decimal
 
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from coffee.i18n import bilingual_lazy
@@ -38,6 +39,14 @@ def format_dose_yield_ratio(dose_grams: Decimal, yield_grams: Decimal) -> str:
     rounded = round(beverage_yield / dose, 1)
     formatted = f"{rounded:.1f}".removesuffix(".0")
     return f"1:{formatted}"
+
+
+class UTF8JSONEncoder(json.JSONEncoder):
+    """JSON encoder preserving UTF-8 characters (e.g. Spanish accents) in SQLite JSONField."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        kwargs["ensure_ascii"] = False
+        super().__init__(*args, **kwargs)
 
 
 class Group(models.Model):
@@ -195,3 +204,75 @@ class BrewRound(models.Model):
     def clean(self) -> None:
         if self.coffee_id:
             self.group_id = self.coffee.group_id
+
+
+class CupTasting(models.Model):
+    """Single combined tasting record per user per brew round."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    group = models.ForeignKey(
+        Group,
+        on_delete=models.CASCADE,
+        related_name="cup_tastings",
+    )
+    brew_round = models.ForeignKey(
+        BrewRound,
+        on_delete=models.CASCADE,
+        related_name="tastings",
+    )
+    taster = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="cup_tastings",
+    )
+    cup_count = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+    )
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    flavor_notes = models.JSONField(default=list, blank=True, encoder=UTF8JSONEncoder)
+    comments = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = bilingual_lazy("Cata de taza", "Cup Tasting")
+        verbose_name_plural = bilingual_lazy("Catas de taza", "Cup Tastings")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["brew_round", "taster"],
+                name="unique_taster_per_brew_round",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rating__gte=1) & models.Q(rating__lte=5),
+                name="valid_tasting_rating_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cup_count__gte=1),
+                name="valid_cup_count_min",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        if self.taster_id:
+            return f"{self.taster.display_name} - {self.rating}/5 ({self.cup_count})"
+        return f"CupTasting ({self.rating}/5, {self.cup_count})"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.brew_round_id:
+            self.group_id = self.brew_round.group_id
+
+        if "update_fields" in kwargs and kwargs["update_fields"] is not None:
+            updated = set(kwargs["update_fields"])
+            if updated & {"brew_round", "brew_round_id"}:
+                updated.add("group")
+            kwargs["update_fields"] = list(updated)
+
+        super().save(*args, **kwargs)
+
+    def clean(self) -> None:
+        if self.brew_round_id:
+            self.group_id = self.brew_round.group_id
