@@ -44,3 +44,35 @@ class UserProfile(models.Model):
 
     def __str__(self) -> str:
         return f"{self.display_name} ({self.email})"
+
+
+class CoffeeOfTheWeek(models.Model):
+    """Specialty coffee bean entry tracked within a group."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    group = models.ForeignKey(
+        Group,
+        on_delete=models.CASCADE,
+        related_name="coffees",
+    )
+    origin = models.CharField(max_length=150)
+    roaster = models.CharField(max_length=150)
+    varietal_or_process = models.CharField(max_length=150)
+    roast_date = models.DateField()
+    bag_image_path = models.CharField(max_length=500, blank=True, null=True)  # noqa: DJ001
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_by = models.ForeignKey(
+        UserProfile,
+        on_delete=models.PROTECT,
+        related_name="created_coffees",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-roast_date", "-created_at"]
+        verbose_name = "Coffee of the Week"
+        verbose_name_plural = "Coffees of the Week"
+
+    def __str__(self) -> str:
+        return f"{self.roaster} - {self.origin} ({self.roast_date})"

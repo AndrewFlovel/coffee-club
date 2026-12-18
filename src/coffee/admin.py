@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from coffee.models import Group, UserProfile
+from coffee.models import CoffeeOfTheWeek, Group, UserProfile
 
 
 @admin.register(Group)
@@ -20,3 +20,21 @@ class UserProfileAdmin(admin.ModelAdmin):
     search_fields = ("display_name", "email", "firebase_uid")
     readonly_fields = ("id", "created_at", "updated_at")
     list_select_related = ("default_group",)
+
+
+@admin.register(CoffeeOfTheWeek)
+class CoffeeOfTheWeekAdmin(admin.ModelAdmin):
+    list_display = (
+        "origin",
+        "roaster",
+        "varietal_or_process",
+        "roast_date",
+        "is_active",
+        "group",
+        "created_by",
+        "created_at",
+    )
+    list_filter = ("is_active", "group", "roast_date")
+    search_fields = ("origin", "roaster", "varietal_or_process")
+    readonly_fields = ("id", "created_at", "updated_at")
+    list_select_related = ("group", "created_by")

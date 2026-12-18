@@ -124,17 +124,17 @@ flowchart LR
 **Goal:** Deliver full CRUD, multi-active coffee support, as-is `bag_image_path` handling, and owner-only mutation enforcement for `CoffeeOfTheWeek`.
 
 ### Tasks
-- [ ] Add `CoffeeOfTheWeek` (`coffee_coffeeoftheweek`) to `src/coffee/models.py` and generate migration `0003_coffeeoftheweek.py`:
+- [x] Add `CoffeeOfTheWeek` (`coffee_coffeeoftheweek`) to `src/coffee/models.py` and generate migration `0003_coffeeoftheweek.py`:
   - Fields: `id` (`UUIDField`), `group` (`CASCADE`), `origin`, `roaster`, `varietal_or_process`, `roast_date`, `bag_image_path` (nullable, stored/returned as-is `{bucket}/{object_path}`), `is_active` (`default=True`, `db_index=True`; multiple active coffees allowed simultaneously), `created_by` (`PROTECT`), `created_at`, `updated_at`.
-- [ ] Define `CoffeeIn`, `CoffeePatchIn`, `CoffeeOut`, `CoffeeFiltersAppliedOut`, `CoffeeDateRangeOut`, `CoffeeFiltersOut`, and `CoffeeDetailOut` in `src/coffee/schemas.py`.
-- [ ] Implement `/api/v1/coffees` endpoints in `src/coffee/api.py`:
+- [x] Define `CoffeeIn`, `CoffeePatchIn`, `CoffeeOut`, `CoffeeFiltersAppliedOut`, `CoffeeDateRangeOut`, `CoffeeFiltersOut`, and `CoffeeDetailOut` in `src/coffee/schemas.py`.
+- [x] Implement `/api/v1/coffees` endpoints in `src/coffee/api.py`:
   - `GET /coffees`: filter by optional `?is_active=true|false` scoped to `request.auth.default_group_id`, ordered `roast_date DESC, created_at DESC`.
   - `POST /coffees`: return `201: CoffeeOut` assigning `group = request.auth.default_group` and `created_by = request.auth`.
   - `GET /coffees/{coffee_id}`: return `200: CoffeeDetailOut` (initially `brew_count: 0`, `can_delete: coffee.created_by_id == request.auth.id`, empty `filters` & `participated_brews: []`; enriched in Phases 5 and 6).
   - `PATCH /coffees/{coffee_id}`: owner-only (`403` if `coffee.created_by_id != request.auth.id`).
   - `DELETE /coffees/{coffee_id}`: owner-only (`403` for non-owners); returns `204` when unused and `409 Conflict` if protected by dependent rows.
-- [ ] Register `CoffeeOfTheWeek` in `src/coffee/admin.py`.
-- [ ] Add `src/coffee/tests/test_coffees.py` covering creation, multiple concurrent `is_active=True` coffees, `?is_active` filtering, as-is `bag_image_path`, `PATCH` updates, and `403` ownership checks.
+- [x] Register `CoffeeOfTheWeek` in `src/coffee/admin.py`.
+- [x] Add `src/coffee/tests/test_coffees.py` covering creation, multiple concurrent `is_active=True` coffees, `?is_active` filtering, as-is `bag_image_path`, `PATCH` updates, and `403` ownership checks.
 
 ### Files Created / Updated
 - `src/coffee/models.py`, `src/coffee/migrations/0003_coffeeoftheweek.py`

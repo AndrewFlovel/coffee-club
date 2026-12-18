@@ -1,10 +1,11 @@
 """Pydantic/Ninja schemas for Specialty Coffee Group Tracker."""
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import AnyHttpUrl, Field, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, ValidationInfo, field_validator, model_validator
 
 from coffee.services.storage import UploadBucket, UploadContentType
 
@@ -86,3 +87,101 @@ class SignedUploadOut(Schema):
     token: str
     object_path: str
     path: str
+
+
+class ErrorOut(Schema):
+    detail: str
+
+
+class CoffeeIn(Schema):
+    origin: str = Field(..., min_length=1, max_length=150)
+    roaster: str = Field(..., min_length=1, max_length=150)
+    varietal_or_process: str = Field(..., min_length=1, max_length=150)
+    roast_date: date
+    bag_image_path: str | None = Field(default=None, max_length=500)
+    is_active: bool = True
+
+    @field_validator("origin", "roaster", "varietal_or_process")
+    @classmethod
+    def validate_required_text(cls, value: str, info: ValidationInfo) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} must not be blank")
+        return cleaned
+
+    @field_validator("bag_image_path")
+    @classmethod
+    def validate_bag_image_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("bag_image_path must not be blank")
+        return cleaned
+
+
+class CoffeePatchIn(Schema):
+    origin: str | None = Field(default=None, max_length=150)
+    roaster: str | None = Field(default=None, max_length=150)
+    varietal_or_process: str | None = Field(default=None, max_length=150)
+    roast_date: date | None = None
+    bag_image_path: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+
+    @field_validator("origin", "roaster", "varietal_or_process", "bag_image_path")
+    @classmethod
+    def validate_optional_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} must not be blank")
+        return cleaned
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self) -> "CoffeePatchIn":
+        for field_name in ("origin", "roaster", "varietal_or_process", "roast_date", "is_active"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
+class CoffeeOut(Schema):
+    id: UUID
+    group_id: UUID
+    origin: str
+    roaster: str
+    varietal_or_process: str
+    roast_date: date
+    bag_image_path: str | None = None
+    is_active: bool
+    created_by: UserSummaryOut
+    created_at: datetime
+    updated_at: datetime
+
+
+class CoffeeFiltersAppliedOut(Schema):
+    search: str | None = None
+    method_name: str | None = None
+    grind_size: str | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+
+
+class CoffeeDateRangeOut(Schema):
+    min_date: date | None = None
+    max_date: date | None = None
+
+
+class CoffeeFiltersOut(Schema):
+    applied: CoffeeFiltersAppliedOut
+    available_methods: list[str] = Field(default_factory=list)
+    available_grind_sizes: list[str] = Field(default_factory=list)
+    date_range: CoffeeDateRangeOut
+
+
+class CoffeeDetailOut(CoffeeOut):
+    brew_count: int = 0
+    can_delete: bool
+    filters: CoffeeFiltersOut
+    participated_brews: list[dict[str, Any]] = Field(default_factory=list)
