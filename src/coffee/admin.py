@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from coffee.models import CoffeeOfTheWeek, Group, UserProfile
+from coffee.models import BrewRound, CoffeeOfTheWeek, Group, UserProfile
 
 
 @admin.register(Group)
@@ -15,8 +15,15 @@ class GroupAdmin(admin.ModelAdmin):
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ("display_name", "email", "firebase_uid", "default_group", "created_at")
-    list_filter = ("default_group",)
+    list_display = (
+        "display_name",
+        "email",
+        "preferred_language",
+        "firebase_uid",
+        "default_group",
+        "created_at",
+    )
+    list_filter = ("preferred_language", "default_group")
     search_fields = ("display_name", "email", "firebase_uid")
     readonly_fields = ("id", "created_at", "updated_at")
     list_select_related = ("default_group",)
@@ -38,3 +45,28 @@ class CoffeeOfTheWeekAdmin(admin.ModelAdmin):
     search_fields = ("origin", "roaster", "varietal_or_process")
     readonly_fields = ("id", "created_at", "updated_at")
     list_select_related = ("group", "created_by")
+
+
+@admin.register(BrewRound)
+class BrewRoundAdmin(admin.ModelAdmin):
+    list_display = (
+        "brew_date",
+        "method_name",
+        "grind_size",
+        "dose_grams",
+        "yield_grams",
+        "dose_yield_ratio",
+        "coffee",
+        "group",
+        "logged_by",
+        "created_at",
+    )
+    list_filter = ("grind_size", "brew_date", "group")
+    search_fields = (
+        "method_name",
+        "coffee__origin",
+        "coffee__roaster",
+        "logged_by__display_name",
+    )
+    readonly_fields = ("id", "group", "dose_yield_ratio", "created_at", "updated_at")
+    list_select_related = ("group", "coffee", "logged_by")

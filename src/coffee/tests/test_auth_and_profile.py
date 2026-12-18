@@ -7,6 +7,7 @@ import pytest
 from django.apps import apps
 from django.contrib import admin
 from django.db.models import ProtectedError
+from django.utils import translation
 from firebase_admin import auth as firebase_auth
 
 from coffee.auth import get_firebase_app, humanize_email_local_part
@@ -37,6 +38,22 @@ def test_seed_migration_is_idempotent_and_reversible():
 
     seed_migration.seed_default_group(apps, None)
     assert Group.objects.filter(slug=DEFAULT_GROUP_SLUG).count() == 1
+
+
+@pytest.mark.django_db
+def test_spanish_default_group_migration_is_idempotent_and_reversible(default_group):
+    spanish_migration = import_module("coffee.migrations.0005_spanish_default_group_name")
+
+    assert default_group.name == "Club de Café"
+
+    spanish_migration.revert_default_group_to_english(apps, None)
+    default_group.refresh_from_db()
+    assert default_group.name == "Default Coffee Club"
+
+    spanish_migration.rename_default_group_to_spanish(apps, None)
+    spanish_migration.rename_default_group_to_spanish(apps, None)
+    default_group.refresh_from_db()
+    assert default_group.name == "Club de Café"
 
 
 @pytest.mark.django_db
@@ -92,7 +109,15 @@ def test_me_returns_401_for_invalid_expired_revoked_or_disabled_tokens(
     response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer bad-token")
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid or expired Firebase token"}
+    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
+
+    en_response = client.get(
+        "/api/v1/me",
+        HTTP_AUTHORIZATION="Bearer bad-token",
+        HTTP_ACCEPT_LANGUAGE="en",
+    )
+    assert en_response.status_code == 401
+    assert en_response.json() == {"detail": "Invalid or expired Firebase token"}
 
 
 @pytest.mark.django_db
@@ -111,7 +136,7 @@ def test_me_returns_401_when_token_lacks_uid_or_email(client, mock_firebase_auth
     response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer incomplete-token")
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid or expired Firebase token"}
+    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
 
 
 @pytest.mark.django_db
@@ -124,7 +149,15 @@ def test_me_returns_503_when_certificate_fetch_fails(client, mock_firebase_auth)
     response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer cert-error-token")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Authentication service unavailable"}
+    assert response.json() == {"detail": "Servicio de autenticación no disponible"}
+
+    en_response = client.get(
+        "/api/v1/me",
+        HTTP_AUTHORIZATION="Bearer cert-error-token",
+        HTTP_ACCEPT_LANGUAGE="en",
+    )
+    assert en_response.status_code == 503
+    assert en_response.json() == {"detail": "Authentication service unavailable"}
 
 
 @pytest.mark.django_db
@@ -147,6 +180,7 @@ def test_first_authenticated_request_provisions_profile_with_claims(
     assert payload["email"] == "andres.flores@example.com"
     assert payload["display_name"] == "Andres Flores"
     assert payload["avatar_url"] == "https://lh3.googleusercontent.com/a/example-avatar"
+    assert payload["preferred_language"] == "es"
     assert payload["default_group"] == {
         "id": str(default_group.id),
         "name": DEFAULT_GROUP_NAME,
@@ -191,7 +225,9 @@ def test_display_name_falls_back_to_humanized_email_local_part(
 
 def test_humanize_email_local_part_handles_punctuation_only_local_part():
     assert humanize_email_local_part("...@example.com") == "..."
-    assert humanize_email_local_part("@example.com") == "Coffee Club Member"
+    assert humanize_email_local_part("@example.com") == "Miembro del Club de Café"
+    with translation.override("en"):
+        assert humanize_email_local_part("@example.com") == "Coffee Club Member"
 
 
 @pytest.mark.django_db
@@ -296,6 +332,9 @@ def test_patch_me_updates_fields_independently_and_allows_clearing_avatar(client
         {"display_name": ""},
         {"display_name": None},
         {"display_name": "x" * 151},
+        {"preferred_language": "fr"},
+        {"preferred_language": ""},
+        {"preferred_language": None},
         {"avatar_url": "not-a-url"},
         {"avatar_url": "javascript:alert(1)"},
         {"avatar_url": f"https://example.com/{'a' * 190}"},
@@ -309,6 +348,34 @@ def test_patch_me_rejects_invalid_inputs_with_422(client, alice_headers, payload
         **alice_headers,
     )
     assert response.status_code == 422
+
+
+@pytest.mark.django_db
+def test_patch_me_updates_preferred_language_es_and_en(client, alice_headers):
+    initial = client.get("/api/v1/me", **alice_headers)
+    assert initial.status_code == 200
+    assert initial.json()["preferred_language"] == "es"
+
+    to_en = client.patch(
+        "/api/v1/me",
+        data={"preferred_language": "en"},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert to_en.status_code == 200
+    assert to_en.json()["preferred_language"] == "en"
+
+    persisted = client.get("/api/v1/me", **alice_headers)
+    assert persisted.json()["preferred_language"] == "en"
+
+    to_es = client.patch(
+        "/api/v1/me",
+        data={"preferred_language": "es"},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert to_es.status_code == 200
+    assert to_es.json()["preferred_language"] == "es"
 
 
 def test_get_firebase_app_initializes_from_inline_json_path_or_adc(settings):

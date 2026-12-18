@@ -1,13 +1,32 @@
 """Pydantic/Ninja schemas for Specialty Coffee Group Tracker."""
 
 from datetime import date, datetime
-from typing import Any
+from decimal import Decimal
+from typing import Annotated, Any
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import AnyHttpUrl, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    AnyHttpUrl,
+    BeforeValidator,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
+from coffee.models import GrindSize, Language
 from coffee.services.storage import UploadBucket, UploadContentType
+
+
+def _strip_blank_to_none(value: object) -> object:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned or None
+    return value
+
+
+GrindSizeQuery = Annotated[GrindSize | None, BeforeValidator(_strip_blank_to_none)]
 
 
 class GroupOut(Schema):
@@ -28,6 +47,7 @@ class UserProfileOut(Schema):
     email: str
     display_name: str
     avatar_url: str | None = None
+    preferred_language: Language
     default_group: GroupOut
     created_at: datetime
     updated_at: datetime
@@ -36,6 +56,7 @@ class UserProfileOut(Schema):
 class UserProfileUpdateIn(Schema):
     display_name: str | None = Field(default=None, max_length=150)
     avatar_url: AnyHttpUrl | None = None
+    preferred_language: Language | None = None
 
     @field_validator("display_name")
     @classmethod
@@ -55,10 +76,28 @@ class UserProfileUpdateIn(Schema):
         return value
 
     @model_validator(mode="after")
-    def reject_null_display_name(self) -> "UserProfileUpdateIn":
-        if "display_name" in self.model_fields_set and self.display_name is None:
-            raise ValueError("display_name cannot be null")
+    def reject_null_non_nullable_fields(self) -> "UserProfileUpdateIn":
+        for field_name in ("display_name", "preferred_language"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
         return self
+
+
+class LanguageOptionOut(Schema):
+    code: Language
+    label: str
+
+
+class ChoiceOptionOut(Schema):
+    value: str
+    label: str
+
+
+class ApiMetaOut(Schema):
+    language: Language
+    default_language: Language
+    supported_languages: list[LanguageOptionOut]
+    grind_sizes: list[ChoiceOptionOut]
 
 
 class SignedUploadIn(Schema):
@@ -160,10 +199,105 @@ class CoffeeOut(Schema):
     updated_at: datetime
 
 
+class BrewRoundIn(Schema):
+    coffee_id: UUID
+    brew_date: date
+    method_name: str = Field(..., min_length=1, max_length=100)
+    grind_size: GrindSize
+    dose_grams: Decimal = Field(..., ge=Decimal("0.1"), max_digits=6, decimal_places=2)
+    yield_grams: Decimal = Field(..., ge=Decimal("0.1"), max_digits=6, decimal_places=2)
+    brew_image_path: str | None = Field(default=None, max_length=500)
+
+    @field_validator("method_name")
+    @classmethod
+    def validate_method_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("method_name must not be blank")
+        return cleaned
+
+    @field_validator("brew_image_path")
+    @classmethod
+    def validate_brew_image_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("brew_image_path must not be blank")
+        return cleaned
+
+
+class BrewRoundPatchIn(Schema):
+    coffee_id: UUID | None = None
+    brew_date: date | None = None
+    method_name: str | None = Field(default=None, max_length=100)
+    grind_size: GrindSize | None = None
+    dose_grams: Decimal | None = Field(
+        default=None,
+        ge=Decimal("0.1"),
+        max_digits=6,
+        decimal_places=2,
+    )
+    yield_grams: Decimal | None = Field(
+        default=None,
+        ge=Decimal("0.1"),
+        max_digits=6,
+        decimal_places=2,
+    )
+    brew_image_path: str | None = Field(default=None, max_length=500)
+
+    @field_validator("method_name", "brew_image_path")
+    @classmethod
+    def validate_optional_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} must not be blank")
+        return cleaned
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self) -> "BrewRoundPatchIn":
+        for field_name in (
+            "coffee_id",
+            "brew_date",
+            "method_name",
+            "grind_size",
+            "dose_grams",
+            "yield_grams",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
+class BrewRoundOut(Schema):
+    id: UUID
+    group_id: UUID
+    coffee_id: UUID
+    brew_date: date
+    method_name: str
+    grind_size: GrindSize
+    dose_grams: float
+    yield_grams: float
+    dose_yield_ratio: str
+    brew_image_path: str | None = None
+    logged_by: UserSummaryOut
+    total_cups: int = 0
+    tasting_count: int = 0
+    average_rating: float | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class BrewRoundDetailOut(BrewRoundOut):
+    tastings: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class CoffeeFiltersAppliedOut(Schema):
     search: str | None = None
     method_name: str | None = None
-    grind_size: str | None = None
+    grind_size: GrindSize | None = None
     from_date: date | None = None
     to_date: date | None = None
 
@@ -176,7 +310,7 @@ class CoffeeDateRangeOut(Schema):
 class CoffeeFiltersOut(Schema):
     applied: CoffeeFiltersAppliedOut
     available_methods: list[str] = Field(default_factory=list)
-    available_grind_sizes: list[str] = Field(default_factory=list)
+    available_grind_sizes: list[GrindSize] = Field(default_factory=list)
     date_range: CoffeeDateRangeOut
 
 
@@ -184,4 +318,4 @@ class CoffeeDetailOut(CoffeeOut):
     brew_count: int = 0
     can_delete: bool
     filters: CoffeeFiltersOut
-    participated_brews: list[dict[str, Any]] = Field(default_factory=list)
+    participated_brews: list[BrewRoundOut] = Field(default_factory=list)

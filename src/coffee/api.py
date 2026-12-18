@@ -3,15 +3,29 @@
 from datetime import date
 from uuid import UUID
 
-from django.db.models import ProtectedError, QuerySet
+from django.db.models import Max, Min, ProtectedError, QuerySet
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
+from django.utils import translation
 from ninja import NinjaAPI, Status
 from ninja.errors import HttpError
 
 from coffee.auth import FirebaseBearerAuth
-from coffee.models import CoffeeOfTheWeek, UserProfile
+from coffee.i18n import (
+    DEFAULT_LANGUAGE,
+    LANGUAGE_LABELS,
+    SUPPORTED_LANGUAGES,
+    get_error_message,
+    resolve_request_language,
+)
+from coffee.models import BrewRound, CoffeeOfTheWeek, GrindSize, Language, UserProfile
 from coffee.schemas import (
+    ApiMetaOut,
+    BrewRoundDetailOut,
+    BrewRoundIn,
+    BrewRoundOut,
+    BrewRoundPatchIn,
+    ChoiceOptionOut,
     CoffeeDateRangeOut,
     CoffeeDetailOut,
     CoffeeFiltersAppliedOut,
@@ -20,6 +34,8 @@ from coffee.schemas import (
     CoffeeOut,
     CoffeePatchIn,
     ErrorOut,
+    GrindSizeQuery,
+    LanguageOptionOut,
     SignedUploadIn,
     SignedUploadOut,
     UserProfileOut,
@@ -36,6 +52,27 @@ api = NinjaAPI(
 )
 
 
+@api.get("/meta", auth=None, response=ApiMetaOut, tags=["Meta"])
+def get_api_meta(request: HttpRequest) -> ApiMetaOut:
+    """Return active language, supported languages, and localized choice labels."""
+    active_lang = resolve_request_language(request)
+    with translation.override(active_lang):
+        grind_sizes = [
+            ChoiceOptionOut(value=value, label=str(label))
+            for value, label in GrindSize.choices
+        ]
+
+    return ApiMetaOut(
+        language=Language(active_lang),
+        default_language=Language(DEFAULT_LANGUAGE),
+        supported_languages=[
+            LanguageOptionOut(code=Language(code), label=LANGUAGE_LABELS[code])
+            for code in SUPPORTED_LANGUAGES
+        ],
+        grind_sizes=grind_sizes,
+    )
+
+
 @api.get("/me", response=UserProfileOut, tags=["Profile"])
 def get_me(request: HttpRequest) -> UserProfile:
     """Return the authenticated user's profile."""
@@ -44,7 +81,7 @@ def get_me(request: HttpRequest) -> UserProfile:
 
 @api.patch("/me", response=UserProfileOut, tags=["Profile"])
 def update_me(request: HttpRequest, payload: UserProfileUpdateIn) -> UserProfile:
-    """Update the authenticated user's display_name and/or avatar_url."""
+    """Update the authenticated user's display_name, avatar_url, and/or preferred_language."""
     profile: UserProfile = request.auth
     changed_fields: list[str] = []
 
@@ -55,6 +92,10 @@ def update_me(request: HttpRequest, payload: UserProfileUpdateIn) -> UserProfile
     if "avatar_url" in payload.model_fields_set:
         profile.avatar_url = str(payload.avatar_url) if payload.avatar_url is not None else None
         changed_fields.append("avatar_url")
+
+    if "preferred_language" in payload.model_fields_set and payload.preferred_language is not None:
+        profile.preferred_language = payload.preferred_language
+        changed_fields.append("preferred_language")
 
     if changed_fields:
         profile.save(update_fields=[*changed_fields, "updated_at"])
@@ -72,7 +113,7 @@ def create_signed_upload(request: HttpRequest, payload: SignedUploadIn) -> Signe
             filename=payload.filename,
         )
     except StorageServiceError as exc:
-        raise HttpError(503, "Media upload service unavailable") from exc
+        raise HttpError(503, get_error_message("storage_unavailable", request=request)) from exc
 
     return SignedUploadOut(
         signed_url=result.signed_url,
@@ -93,6 +134,14 @@ def _get_group_coffee_or_404(request: HttpRequest, coffee_id: UUID) -> CoffeeOfT
     return get_object_or_404(
         CoffeeOfTheWeek.objects.select_related("created_by"),
         id=coffee_id,
+        group_id=request.auth.default_group_id,
+    )
+
+
+def _get_group_brew_or_404(request: HttpRequest, brew_id: UUID) -> BrewRound:
+    return get_object_or_404(
+        BrewRound.objects.select_related("logged_by"),
+        id=brew_id,
         group_id=request.auth.default_group_id,
     )
 
@@ -130,13 +179,49 @@ def get_coffee_detail(
     coffee_id: UUID,
     search: str | None = None,
     method_name: str | None = None,
-    grind_size: str | None = None,
+    grind_size: GrindSizeQuery = None,
     from_date: date | None = None,
     to_date: date | None = None,
 ) -> CoffeeDetailOut:
     """Retrieve a coffee's details, filter facets, and user-participated brew rounds."""
     coffee = _get_group_coffee_or_404(request, coffee_id)
-    brew_count = 0
+    brew_count = coffee.brew_rounds.count()
+
+    normalized_search = _normalize_query_text(search)
+    normalized_method = _normalize_query_text(method_name)
+
+    base_participated = BrewRound.objects.select_related("logged_by").filter(
+        coffee=coffee,
+        group_id=request.auth.default_group_id,
+        logged_by=request.auth,
+    )
+    available_methods = sorted(
+        base_participated.values_list("method_name", flat=True).distinct()
+    )
+    available_grind_sizes = sorted(
+        base_participated.values_list("grind_size", flat=True).distinct()
+    )
+    date_bounds = base_participated.aggregate(
+        min_date=Min("brew_date"),
+        max_date=Max("brew_date"),
+    )
+
+    filtered = base_participated
+    if normalized_search is not None:
+        filtered = filtered.filter(method_name__icontains=normalized_search)
+    if normalized_method is not None:
+        filtered = filtered.filter(method_name__iexact=normalized_method)
+    if grind_size is not None:
+        filtered = filtered.filter(grind_size=grind_size)
+    if from_date is not None:
+        filtered = filtered.filter(brew_date__gte=from_date)
+    if to_date is not None:
+        filtered = filtered.filter(brew_date__lte=to_date)
+
+    participated_brews = [
+        BrewRoundOut.model_validate(brew)
+        for brew in filtered.order_by("-brew_date", "-created_at")
+    ]
 
     return CoffeeDetailOut(
         id=coffee.id,
@@ -154,17 +239,20 @@ def get_coffee_detail(
         can_delete=(coffee.created_by_id == request.auth.id and brew_count == 0),
         filters=CoffeeFiltersOut(
             applied=CoffeeFiltersAppliedOut(
-                search=_normalize_query_text(search),
-                method_name=_normalize_query_text(method_name),
-                grind_size=_normalize_query_text(grind_size),
+                search=normalized_search,
+                method_name=normalized_method,
+                grind_size=grind_size,
                 from_date=from_date,
                 to_date=to_date,
             ),
-            available_methods=[],
-            available_grind_sizes=[],
-            date_range=CoffeeDateRangeOut(min_date=None, max_date=None),
+            available_methods=available_methods,
+            available_grind_sizes=[GrindSize(size) for size in available_grind_sizes],
+            date_range=CoffeeDateRangeOut(
+                min_date=date_bounds["min_date"],
+                max_date=date_bounds["max_date"],
+            ),
         ),
-        participated_brews=[],
+        participated_brews=participated_brews,
     )
 
 
@@ -173,7 +261,7 @@ def update_coffee(request: HttpRequest, coffee_id: UUID, payload: CoffeePatchIn)
     """Partially update a coffee entry (creator only)."""
     coffee = _get_group_coffee_or_404(request, coffee_id)
     if coffee.created_by_id != request.auth.id:
-        raise HttpError(403, "Only the coffee creator can update this coffee")
+        raise HttpError(403, get_error_message("coffee_update_forbidden", request=request))
 
     updatable_fields = (
         "origin",
@@ -200,15 +288,98 @@ def delete_coffee(request: HttpRequest, coffee_id: UUID) -> Status[None]:
     """Delete a coffee entry (creator only; returns 409 if protected by brew rounds)."""
     coffee = _get_group_coffee_or_404(request, coffee_id)
     if coffee.created_by_id != request.auth.id:
-        raise HttpError(403, "Only the coffee creator can delete this coffee")
+        raise HttpError(403, get_error_message("coffee_delete_forbidden", request=request))
 
     try:
         coffee.delete()
     except ProtectedError as exc:
         raise HttpError(
             409,
-            "Cannot delete coffee with existing brew rounds; "
-            "archive it by setting is_active=false instead",
+            get_error_message("coffee_delete_conflict", request=request),
         ) from exc
 
+    return Status(204, None)
+
+
+@api.get("/brews", response=list[BrewRoundOut], tags=["Brews"])
+def list_brews(
+    request: HttpRequest,
+    coffee_id: UUID | None = None,
+    brew_date: date | None = None,
+) -> QuerySet[BrewRound]:
+    """List brewing rounds for the authenticated user's group."""
+    queryset = BrewRound.objects.select_related("logged_by").filter(
+        group_id=request.auth.default_group_id
+    )
+    if coffee_id is not None:
+        queryset = queryset.filter(coffee_id=coffee_id)
+    if brew_date is not None:
+        queryset = queryset.filter(brew_date=brew_date)
+    return queryset.order_by("-brew_date", "-created_at")
+
+
+@api.post("/brews", response={201: BrewRoundOut}, tags=["Brews"])
+def create_brew(request: HttpRequest, payload: BrewRoundIn) -> Status[BrewRound]:
+    """Log a new brewing round for a coffee in the authenticated user's group."""
+    coffee = _get_group_coffee_or_404(request, payload.coffee_id)
+    brew_round = BrewRound.objects.create(
+        group=coffee.group,
+        coffee=coffee,
+        brew_date=payload.brew_date,
+        method_name=payload.method_name,
+        grind_size=payload.grind_size,
+        dose_grams=payload.dose_grams,
+        yield_grams=payload.yield_grams,
+        brew_image_path=payload.brew_image_path,
+        logged_by=request.auth,
+    )
+    return Status(201, brew_round)
+
+
+@api.get("/brews/{brew_id}", response=BrewRoundDetailOut, tags=["Brews"])
+def get_brew_detail(request: HttpRequest, brew_id: UUID) -> BrewRound:
+    """Retrieve a single brewing round and its tasting entries."""
+    return _get_group_brew_or_404(request, brew_id)
+
+
+@api.patch("/brews/{brew_id}", response=BrewRoundOut, tags=["Brews"])
+def update_brew(request: HttpRequest, brew_id: UUID, payload: BrewRoundPatchIn) -> BrewRound:
+    """Partially update a brewing round (logger only)."""
+    brew_round = _get_group_brew_or_404(request, brew_id)
+    if brew_round.logged_by_id != request.auth.id:
+        raise HttpError(403, get_error_message("brew_update_forbidden", request=request))
+
+    changed_fields: list[str] = []
+    if "coffee_id" in payload.model_fields_set and payload.coffee_id is not None:
+        coffee = _get_group_coffee_or_404(request, payload.coffee_id)
+        brew_round.coffee = coffee
+        changed_fields.append("coffee")
+
+    updatable_fields = (
+        "brew_date",
+        "method_name",
+        "grind_size",
+        "dose_grams",
+        "yield_grams",
+        "brew_image_path",
+    )
+    for field_name in updatable_fields:
+        if field_name in payload.model_fields_set:
+            setattr(brew_round, field_name, getattr(payload, field_name))
+            changed_fields.append(field_name)
+
+    if changed_fields:
+        brew_round.save(update_fields=[*changed_fields, "updated_at"])
+
+    return brew_round
+
+
+@api.delete("/brews/{brew_id}", response={204: None}, tags=["Brews"])
+def delete_brew(request: HttpRequest, brew_id: UUID) -> Status[None]:
+    """Delete a brewing round (logger only)."""
+    brew_round = _get_group_brew_or_404(request, brew_id)
+    if brew_round.logged_by_id != request.auth.id:
+        raise HttpError(403, get_error_message("brew_delete_forbidden", request=request))
+
+    brew_round.delete()
     return Status(204, None)

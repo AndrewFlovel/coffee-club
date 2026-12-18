@@ -1,11 +1,43 @@
 """Django ORM models for Specialty Coffee Group Tracker."""
 
 import uuid
+from decimal import Decimal
 
+from django.core.validators import MinValueValidator
 from django.db import models
 
-DEFAULT_GROUP_NAME = "Default Coffee Club"
+from coffee.i18n import bilingual_lazy
+
+DEFAULT_GROUP_NAME = "Club de Café"
 DEFAULT_GROUP_SLUG = "default-coffee-club"
+
+
+class Language(models.TextChoices):
+    """Supported interface and API response languages."""
+
+    ES = "es", "Español"
+    EN = "en", "English"
+
+
+class GrindSize(models.TextChoices):
+    """Standardized grind sizes with bilingual Spanish/English display labels."""
+
+    EXTRA_COARSE = "extra_coarse", bilingual_lazy("Extra gruesa", "Extra Coarse")
+    COARSE = "coarse", bilingual_lazy("Gruesa", "Coarse")
+    MEDIUM_COARSE = "medium_coarse", bilingual_lazy("Media-gruesa", "Medium-Coarse")
+    MEDIUM = "medium", bilingual_lazy("Media", "Medium")
+    MEDIUM_FINE = "medium_fine", bilingual_lazy("Media-fina", "Medium-Fine")
+    FINE = "fine", bilingual_lazy("Fina", "Fine")
+    EXTRA_FINE = "extra_fine", bilingual_lazy("Extra fina", "Extra Fine")
+
+
+def format_dose_yield_ratio(dose_grams: Decimal, yield_grams: Decimal) -> str:
+    """Format yield:dose as '1:X' rounded to one decimal without trailing '.0'."""
+    dose = Decimal(str(dose_grams))
+    beverage_yield = Decimal(str(yield_grams))
+    rounded = round(beverage_yield / dose, 1)
+    formatted = f"{rounded:.1f}".removesuffix(".0")
+    return f"1:{formatted}"
 
 
 class Group(models.Model):
@@ -18,6 +50,8 @@ class Group(models.Model):
 
     class Meta:
         ordering = ["name"]
+        verbose_name = bilingual_lazy("Grupo", "Group")
+        verbose_name_plural = bilingual_lazy("Grupos", "Groups")
 
     def __str__(self) -> str:
         return self.name
@@ -31,6 +65,11 @@ class UserProfile(models.Model):
     email = models.EmailField(unique=True)
     display_name = models.CharField(max_length=150)
     avatar_url = models.URLField(blank=True, null=True)  # noqa: DJ001
+    preferred_language = models.CharField(
+        max_length=5,
+        choices=Language.choices,
+        default=Language.ES,
+    )
     default_group = models.ForeignKey(
         Group,
         on_delete=models.PROTECT,
@@ -41,6 +80,8 @@ class UserProfile(models.Model):
 
     class Meta:
         ordering = ["display_name", "email"]
+        verbose_name = bilingual_lazy("Perfil de usuario", "User Profile")
+        verbose_name_plural = bilingual_lazy("Perfiles de usuario", "User Profiles")
 
     def __str__(self) -> str:
         return f"{self.display_name} ({self.email})"
@@ -71,8 +112,86 @@ class CoffeeOfTheWeek(models.Model):
 
     class Meta:
         ordering = ["-roast_date", "-created_at"]
-        verbose_name = "Coffee of the Week"
-        verbose_name_plural = "Coffees of the Week"
+        verbose_name = bilingual_lazy("Café de la semana", "Coffee of the Week")
+        verbose_name_plural = bilingual_lazy("Cafés de la semana", "Coffees of the Week")
 
     def __str__(self) -> str:
         return f"{self.roaster} - {self.origin} ({self.roast_date})"
+
+
+class BrewRound(models.Model):
+    """Brewing round ('Método del Día' / 'Method of the Day') for a coffee."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    group = models.ForeignKey(
+        Group,
+        on_delete=models.CASCADE,
+        related_name="brew_rounds",
+    )
+    coffee = models.ForeignKey(
+        CoffeeOfTheWeek,
+        on_delete=models.PROTECT,
+        related_name="brew_rounds",
+    )
+    brew_date = models.DateField(db_index=True)
+    method_name = models.CharField(max_length=100)
+    grind_size = models.CharField(max_length=20, choices=GrindSize.choices)
+    dose_grams = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.1"))],
+    )
+    yield_grams = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.1"))],
+    )
+    dose_yield_ratio = models.CharField(max_length=20, editable=False)
+    brew_image_path = models.CharField(max_length=500, blank=True, null=True)  # noqa: DJ001
+    logged_by = models.ForeignKey(
+        UserProfile,
+        on_delete=models.PROTECT,
+        related_name="brew_rounds",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-brew_date", "-created_at"]
+        verbose_name = bilingual_lazy("Ronda de preparación", "Brewing Round")
+        verbose_name_plural = bilingual_lazy("Rondas de preparación", "Brewing Rounds")
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(dose_grams__gt=0) & models.Q(yield_grams__gt=0),
+                name="brewround_positive_dose_and_yield",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.brew_date} - {self.method_name} ({self.dose_yield_ratio})"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.coffee_id:
+            self.group_id = self.coffee.group_id
+
+        if self.dose_grams is not None and self.yield_grams is not None:
+            dose = Decimal(str(self.dose_grams))
+            beverage_yield = Decimal(str(self.yield_grams))
+            if dose > 0 and beverage_yield > 0:
+                self.dose_yield_ratio = format_dose_yield_ratio(dose, beverage_yield)
+            else:
+                self.dose_yield_ratio = self.dose_yield_ratio or ""
+
+        if "update_fields" in kwargs and kwargs["update_fields"] is not None:
+            updated = set(kwargs["update_fields"])
+            if updated & {"dose_grams", "yield_grams"}:
+                updated.add("dose_yield_ratio")
+            if updated & {"coffee", "coffee_id"}:
+                updated.add("group")
+            kwargs["update_fields"] = list(updated)
+
+        super().save(*args, **kwargs)
+
+    def clean(self) -> None:
+        if self.coffee_id:
+            self.group_id = self.coffee.group_id

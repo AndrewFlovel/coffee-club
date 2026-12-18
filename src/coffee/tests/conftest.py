@@ -4,9 +4,18 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.utils import translation
 from firebase_admin import auth as firebase_auth
 
 from coffee.models import DEFAULT_GROUP_SLUG, Group
+
+
+@pytest.fixture(autouse=True)
+def _reset_active_translation():
+    """Ensure Django LocaleMiddleware does not leak thread locale across tests."""
+    translation.deactivate_all()
+    yield
+    translation.deactivate_all()
 
 
 class MockFirebaseAuth:

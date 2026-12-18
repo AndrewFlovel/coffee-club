@@ -1,7 +1,8 @@
 # Specialty Coffee Group Tracker — Feature-by-Feature Implementation Plan
 
 **Reference Specification:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md) (MVP v1.0)  
-**Target Stack:** Python 3.12+, Django 5.1+, Django Ninja, `uv`, Supabase (PostgreSQL, Storage, Realtime), Firebase Admin SDK, Docker, GCP Cloud Run
+**Target Stack:** Python 3.12+, Django 5.1+, Django Ninja, `uv`, Supabase (PostgreSQL, Storage, Realtime), Firebase Admin SDK, Docker, GCP Cloud Run, React + TypeScript + Vite (`i18next`)  
+**Localization Strategy:** Spanish (`es`) primary/default across backend data defaults, Django Admin, API messages, and Web SPA, with dynamic switching to English (`en`) via `Accept-Language`, `UserProfile.preferred_language`, `/i18n/`, and the frontend language switcher.
 
 ---
 
@@ -15,13 +16,14 @@ flowchart LR
     P2 --> P3["Phase 3: Signed Media Uploads"]
     P2 --> P4["Phase 4: Coffee of the Week"]
     P3 --> P4
-    P4 --> P5["Phase 5: Brewing Rounds"]
+    P4 --> P5["Phase 5: Backend i18n (ES/EN) & Brewing Rounds"]
     P3 --> P5
     P5 --> P6["Phase 6: Cup Tastings"]
     P6 --> P7["Phase 7: Group Summary"]
     P6 --> P8["Phase 8: Realtime, Firebase Auth & RLS"]
     P7 --> P9["Phase 9: Docker, Cloud Run & QA"]
     P8 --> P9
+    P9 --> P10["Phase 10: Web Frontend SPA (ES primary / EN switchable)"]
 ```
 
 ### Phase Overview
@@ -32,11 +34,12 @@ flowchart LR
 | **Phase 2** | Identity, Default Group & User Profiles | `Group`, `UserProfile`, `FirebaseBearerAuth`, `GET /me`, `PATCH /me` |
 | **Phase 3** | Direct Media Upload Signing | `services/storage.py`, `POST /api/v1/uploads/signed-url` |
 | **Phase 4** | Coffee of the Week Management | `CoffeeOfTheWeek`, `/api/v1/coffees` CRUD |
-| **Phase 5** | Brewing Rounds ("Method of the Day") | `BrewRound`, `GrindSize`, `/api/v1/brews` CRUD, ratio & `409` delete protection |
+| **Phase 5** | Backend i18n (`es`/`en`) & Brewing Rounds | `i18n.py`, `UserProfile.preferred_language`, `GET /api/v1/meta`, `BrewRound`, `/api/v1/brews` CRUD |
 | **Phase 6** | Cup Tastings & Participated Brew Search | `CupTasting`, `PUT/DELETE /api/v1/brews/{brew_id}/tastings/me`, live aggregates |
 | **Phase 7** | Group Consumption Summary | `GET /api/v1/summary`, `GroupSummaryOut` |
 | **Phase 8** | Supabase Realtime, Third-Party Auth & RLS | `supabase_realtime` publication, RLS policies, bucket setup |
 | **Phase 9** | Containerization, Cloud Run & MVP QA | `Dockerfile`, `docker-compose.yml`, `README.md`, end-to-end verification |
+| **Phase 10** | Web Frontend SPA (`es` primary / `en` switcher) | `frontend/` (React + Vite + `i18next`), Firebase Auth, Supabase Storage & Realtime |
 
 ---
 
@@ -147,36 +150,41 @@ flowchart LR
 
 ---
 
-## Phase 5 — Feature: Brewing Rounds / "Method of the Day" (`/api/v1/brews`)
+## Phase 5 — Feature: Backend i18n (`es`/`en`) & Brewing Rounds / "Método del Día" (`/api/v1/brews`)
 
-**Goal:** Deliver `BrewRound` CRUD, standardized `GrindSize` validation, auto-calculated `dose_yield_ratio`, denormalized `group_id` sync, `409 Conflict` protection on `DELETE /coffees/{coffee_id}`, and author-side `CoffeeDetailOut` filtering.
+**Goal:** Establish Spanish-primary / English-switchable backend localization (`settings.py`, `coffee/i18n.py`, `UserProfile.preferred_language`, `"Club de Café"` default group name, `GET /api/v1/meta`), alongside `BrewRound` CRUD, bilingual `GrindSize` labels, auto-calculated `dose_yield_ratio`, denormalized `group_id` sync, `409 Conflict` protection on `DELETE /coffees/{coffee_id}`, and author-side `CoffeeDetailOut` filtering.
 
 ### Tasks
-- [ ] Add `GrindSize(models.TextChoices)` and `BrewRound` (`coffee_brewround`) to `src/coffee/models.py` and generate migration `0004_brewround.py`:
+- [x] Configure Spanish-first Django i18n (`LANGUAGE_CODE = "es"`, `LANGUAGES = [("es", "Español"), ("en", "English")]`, `LocaleMiddleware`, `/i18n/` URLs) and create `src/coffee/i18n.py` with portable bilingual helpers (`bilingual_lazy`, `resolve_request_language`, `get_error_message`) with zero external `msgfmt` binary dependencies.
+- [x] Add `Language` (`es`/`en`) and `UserProfile.preferred_language` (`default="es"`), bilingual model `verbose_name`s, `GrindSize(models.TextChoices)` with bilingual Spanish/English labels, and `BrewRound` (`coffee_brewround`) to `src/coffee/models.py`:
   - Denormalized `group = ForeignKey(Group, on_delete=models.CASCADE, related_name="brew_rounds")`.
   - Protected coffee link: `coffee = ForeignKey(CoffeeOfTheWeek, on_delete=models.PROTECT, related_name="brew_rounds")`.
   - `dose_grams` & `yield_grams` with `MinValueValidator(Decimal("0.1"))` plus DB `CheckConstraint(condition=Q(dose_grams__gt=0) & Q(yield_grams__gt=0), ...)`.
   - `brew_image_path` stored/returned as-is `{bucket}/{object_path}`.
-  - `BrewRound.save()` syncs `self.group_id = self.coffee.group_id` and calculates `dose_yield_ratio` (`round(yield_grams / dose_grams, 1)`, stripping trailing `.0`, e.g., `"1:16"`, `"1:15.5"`).
-- [ ] Define `BrewRoundIn`, `BrewRoundPatchIn`, `BrewRoundOut`, and `BrewRoundDetailOut` in `src/coffee/schemas.py`.
-- [ ] Implement `/api/v1/brews` endpoints in `src/coffee/api.py`:
+  - `BrewRound.save()` syncs `self.group_id = self.coffee.group_id`, calculates `dose_yield_ratio` (`round(yield_grams / dose_grams, 1)`, stripping trailing `.0`, e.g., `"1:16"`, `"1:15.5"`), and auto-expands `update_fields`.
+- [x] Generate schema migration `0004_i18n_and_brewround.py` and reversible data migration `0005_spanish_default_group_name.py` renaming `"Default Coffee Club"` to `"Club de Café"` while keeping `slug="default-coffee-club"`.
+- [x] Define `LanguageOptionOut`, `ChoiceOptionOut`, `ApiMetaOut`, `GrindSizeQuery`, `BrewRoundIn`, `BrewRoundPatchIn`, `BrewRoundOut`, and `BrewRoundDetailOut` in `src/coffee/schemas.py`, and add `preferred_language` to `UserProfileOut` / `UserProfileUpdateIn`.
+- [x] Localize `coffee/auth.py` and `coffee/api.py` error messages (`es` default, switchable via `Accept-Language` or `preferred_language`), expose unauthenticated `GET /api/v1/meta`, and support `preferred_language` in `PATCH /api/v1/me`.
+- [x] Implement `/api/v1/brews` endpoints in `src/coffee/api.py`:
   - `GET /brews`: optional `?coffee_id=<uuid>&brew_date=YYYY-MM-DD`, ordered `brew_date DESC, created_at DESC`.
   - `POST /brews`: return `201: BrewRoundOut`.
   - `GET /brews/{brew_id}`: return `200: BrewRoundDetailOut` (`tastings: []` until Phase 6).
   - `PATCH /brews/{brew_id}`: owner-only (`403` for non-owners), recalculates `dose_yield_ratio` on `dose_grams`/`yield_grams` changes.
   - `DELETE /brews/{brew_id}`: owner-only (`403` for non-owners), returns `204`.
-- [ ] Update `CoffeeOfTheWeek` endpoints in `src/coffee/api.py`:
-  - `DELETE /coffees/{coffee_id}` catches `ProtectedError` (or checks existing `brew_rounds`) and returns `409 Conflict` guiding clients to archive via `PATCH` `is_active=false`.
+- [x] Update `CoffeeOfTheWeek` endpoints in `src/coffee/api.py`:
+  - `DELETE /coffees/{coffee_id}` catches `ProtectedError` and returns localized `409 Conflict` guiding clients to archive via `PATCH` `is_active=false`.
   - `GET /coffees/{coffee_id}` computes `brew_count`, `can_delete` (`owner and brew_count == 0`), date-ordered `participated_brews` (`logged_by == request.auth`, `brew_date DESC, created_at DESC`), `filters` facets (`available_methods`, `available_grind_sizes`, `date_range`), and applies `?search=`, `?method_name=`, `?grind_size=`, `?from_date=`, `?to_date=`.
-- [ ] Register `BrewRound` in `src/coffee/admin.py`.
-- [ ] Add `src/coffee/tests/test_models.py` (ratio formatting, `group_id` sync, zero/negative DB check constraints) and `src/coffee/tests/test_brews.py` (`/brews` CRUD, `422` invalid `grind_size`, `403` ownership, `409` protected coffee deletion, `CoffeeDetailOut` filter facets).
+- [x] Register `BrewRound` (and `preferred_language` on `UserProfileAdmin`) in `src/coffee/admin.py`.
+- [x] Add `src/coffee/tests/test_models.py` and `src/coffee/tests/test_brews.py` and update existing Phase 2–4 tests to verify Spanish defaults, English switching (`Accept-Language: en` / `preferred_language`), ratio formatting, `group_id` sync, DB check constraints, `/brews` CRUD, real `409` protected coffee deletion, and `CoffeeDetailOut` filter facets.
 
 ### Files Created / Updated
-- `src/coffee/models.py`, `src/coffee/migrations/0004_brewround.py`
-- `src/coffee/schemas.py`, `src/coffee/api.py`, `src/coffee/admin.py`
-- `src/coffee/tests/{test_models.py, test_brews.py}`
+- `src/config/{settings.py, urls.py}`
+- `src/coffee/{i18n.py, auth.py, models.py, schemas.py, api.py, admin.py}`
+- `src/coffee/migrations/{0004_i18n_and_brewround.py, 0005_spanish_default_group_name.py}`
+- `src/coffee/tests/{conftest.py, test_auth_and_profile.py, test_uploads.py, test_coffees.py, test_models.py, test_brews.py}`
 
 ### Verification / Exit Criteria
+- Default API errors, `"Club de Café"`, Django Admin, and `GET /api/v1/meta` respond in Spanish (`es`); `Accept-Language: en` or `preferred_language="en"` switches responses and labels to English (`en`).
 - Invalid `grind_size` or non-positive `dose_grams`/`yield_grams` returns `422`.
 - `dose_yield_ratio` updates accurately on both `POST /brews` and `PATCH /brews/{brew_id}`.
 - Deleting a coffee with existing brew rounds returns `409 Conflict` and preserves data.
@@ -188,7 +196,7 @@ flowchart LR
 **Goal:** Implement one combined tasting per user per brew round with DB constraints, wire live tasting aggregations into `BrewRoundOut` / `BrewRoundDetailOut`, and complete taster participation + search in `GET /coffees/{coffee_id}`.
 
 ### Tasks
-- [ ] Add `CupTasting` (`coffee_cuptasting`) to `src/coffee/models.py` and generate migration `0005_cuptasting.py`:
+- [ ] Add `CupTasting` (`coffee_cuptasting`) to `src/coffee/models.py` (using `bilingual_lazy` `verbose_name`s via `coffee.i18n`) and generate migration `0006_cuptasting.py`:
   - Denormalized `group = ForeignKey(Group, on_delete=models.CASCADE, related_name="cup_tastings")` synced in `CupTasting.save()` via `self.group_id = self.brew_round.group_id`.
   - `UniqueConstraint(fields=["brew_round", "taster"], name="unique_taster_per_brew_round")`.
   - Django 5.1+ `CheckConstraint(condition=Q(rating__gte=1) & Q(rating__lte=5), name="valid_tasting_rating_range")`.
@@ -205,7 +213,7 @@ flowchart LR
 - [ ] Add `src/coffee/tests/test_tastings.py` and expand `src/coffee/tests/test_models.py` for unique constraint enforcement, `condition=` DB check constraints, idempotent `PUT` updates, `422` rating bounds, aggregated `total_cups`/`average_rating`, and taster participation search/filtering on `GET /coffees/{coffee_id}`.
 
 ### Files Created / Updated
-- `src/coffee/models.py`, `src/coffee/migrations/0005_cuptasting.py`
+- `src/coffee/models.py`, `src/coffee/migrations/0006_cuptasting.py`
 - `src/coffee/schemas.py`, `src/coffee/api.py`, `src/coffee/admin.py`
 - `src/coffee/tests/{test_models.py, test_tastings.py}`
 
@@ -288,3 +296,33 @@ flowchart LR
 ### Verification / Exit Criteria
 - `uv run ruff check .` and `uv run pytest` pass cleanly with zero failures.
 - `docker compose up --build` starts cleanly, applies migrations, and passes `/health` and `/health/ready`.
+
+---
+
+## Phase 10 — Web Frontend SPA (Spanish Primary, Switchable to English)
+
+**Goal:** Build a responsive Web SPA in `frontend/` with **Spanish (`es`) as the primary/default language** and an instant **English (`en`) language switcher**, wired to Firebase Auth, the Django Ninja REST API (`/api/v1/*`), Supabase Storage direct uploads, and Supabase Realtime live updates.
+
+### Tasks
+- [ ] Scaffold `frontend/` with **React + TypeScript + Vite**, configuring `i18next` / `react-i18next` with `fallbackLng: "es"`, `lng: "es"`, and complete `locales/es/common.json` + `locales/en/common.json` translation dictionaries.
+- [ ] Build typed API client (`frontend/src/api/client.ts`) that:
+  - Attaches Firebase `Authorization: Bearer <ID_TOKEN>` and the active `Accept-Language: es|en` header to every request.
+  - Fetches `GET /api/v1/meta` to render localized `GrindSize` labels from the backend and syncs user-selected language changes via `PATCH /api/v1/me` (`preferred_language`).
+- [ ] Implement header & profile **ES / EN language switcher**, persisting preference in `localStorage`, updating `i18next`, and formatting dates/numbers via `Intl.DateTimeFormat` / `Intl.NumberFormat` (`es` vs `en`).
+- [ ] Implement core UI flows in Spanish with full English switching:
+  - Firebase Auth sign-in/sign-out and User Profile settings.
+  - **Cafés de la Semana / Coffees of the Week:** active/archived list, detail view with participated brews & filter facets (`search`, `method_name`, `grind_size`, `from_date`, `to_date`), create/edit/archive forms, and coffee bag image upload via `POST /api/v1/uploads/signed-url`.
+  - **Rondas de Preparación / Brewing Rounds ("Método del Día"):** log/edit/delete rounds with live `dose:yield` preview and brew setup image upload.
+  - **Catas / Cup Tastings:** upsert/delete user tasting (`cup_count`, `1–5` rating, `flavor_notes`, `comments`) with live group cup counters updated via Supabase Realtime (`postgres_changes` filtered by `group_id`).
+  - **Resumen del Grupo / Group Summary:** consumption analytics across date ranges (`GET /api/v1/summary`).
+- [ ] Add frontend unit/component tests (Vitest + Testing Library) verifying Spanish default rendering, switching to English across screens, `Accept-Language` header propagation, and form/API integration; configure CORS & `docker-compose.yml` frontend service (or static build serving).
+
+### Files Created / Updated
+- `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/i18n/{index.ts, locales/es/common.json, locales/en/common.json}`
+- `frontend/src/api/client.ts`, `frontend/src/components/*`, `frontend/src/pages/*`
+- `docker-compose.yml`, `README.md`
+
+### Verification / Exit Criteria
+- App launches in Spanish (`es`) by default with zero untranslated keys.
+- Toggling the ES/EN switcher immediately translates UI copy, `GrindSize` labels, date/number formatting, and backend API error messages, and persists `preferred_language` on `UserProfile`.
+- End-to-end flows (sign in, upload image, create coffee, log brew, submit tasting, view live updates & summary) work in both `es` and `en`.

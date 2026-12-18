@@ -116,7 +116,7 @@ def test_signed_upload_rejects_invalid_firebase_token(client, mock_firebase_auth
     )
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid or expired Firebase token"}
+    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
 
 
 @pytest.mark.django_db
@@ -320,7 +320,7 @@ def test_signed_upload_returns_503_when_supabase_credentials_missing(
     )
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Media upload service unavailable"}
+    assert response.json() == {"detail": "Servicio de carga de medios no disponible"}
 
 
 @pytest.mark.django_db
@@ -349,7 +349,7 @@ def test_signed_upload_returns_503_on_supabase_sdk_or_network_errors(
     )
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Media upload service unavailable"}
+    assert response.json() == {"detail": "Servicio de carga de medios no disponible"}
 
 
 @pytest.mark.django_db
@@ -386,8 +386,22 @@ def test_signed_upload_returns_503_on_malformed_sdk_response(
             **alice_headers,
         )
 
+        en_response = client.post(
+            "/api/v1/uploads/signed-url",
+            data={
+                "bucket": "coffee-bags",
+                "filename": "bag.jpg",
+                "content_type": "image/jpeg",
+            },
+            content_type="application/json",
+            HTTP_ACCEPT_LANGUAGE="en",
+            **alice_headers,
+        )
+
     assert response.status_code == 503
-    assert response.json() == {"detail": "Media upload service unavailable"}
+    assert response.json() == {"detail": "Servicio de carga de medios no disponible"}
+    assert en_response.status_code == 503
+    assert en_response.json() == {"detail": "Media upload service unavailable"}
 
 
 def test_storage_service_rejects_invalid_bucket_and_content_type():

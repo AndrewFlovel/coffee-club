@@ -13,6 +13,7 @@ from firebase_admin import credentials
 from ninja.errors import HttpError
 from ninja.security import HttpBearer
 
+from coffee.i18n import get_error_message, translate
 from coffee.models import DEFAULT_GROUP_SLUG, Group, UserProfile
 
 _firebase_app_lock = threading.Lock()
@@ -51,7 +52,10 @@ def humanize_email_local_part(email: str) -> str:
     if cleaned:
         humanized = " ".join(cleaned.split()).title()
     else:
-        humanized = local_part.strip() or "Coffee Club Member"
+        humanized = local_part.strip() or translate(
+            "Miembro del Club de Café",
+            "Coffee Club Member",
+        )
     return humanized[:150]
 
 
@@ -69,13 +73,13 @@ class FirebaseBearerAuth(HttpBearer):
     def authenticate(self, request: HttpRequest, token: str) -> UserProfile:
         token = token.strip()
         if not token:
-            raise HttpError(401, "Invalid or expired Firebase token")
+            raise HttpError(401, get_error_message("invalid_firebase_token", request=request))
 
         try:
             app = get_firebase_app()
             decoded = firebase_auth.verify_id_token(token, app=app, check_revoked=True)
         except firebase_auth.CertificateFetchError as exc:
-            raise HttpError(503, "Authentication service unavailable") from exc
+            raise HttpError(503, get_error_message("auth_unavailable", request=request)) from exc
         except (
             ValueError,
             firebase_auth.InvalidIdTokenError,
@@ -83,12 +87,15 @@ class FirebaseBearerAuth(HttpBearer):
             firebase_auth.RevokedIdTokenError,
             firebase_auth.UserDisabledError,
         ) as exc:
-            raise HttpError(401, "Invalid or expired Firebase token") from exc
+            raise HttpError(
+                401,
+                get_error_message("invalid_firebase_token", request=request),
+            ) from exc
 
         uid = str(decoded.get("uid") or decoded.get("sub") or "").strip()
         email = str(decoded.get("email") or "").strip().lower()
         if not uid or not email:
-            raise HttpError(401, "Invalid or expired Firebase token")
+            raise HttpError(401, get_error_message("invalid_firebase_token", request=request))
 
         raw_picture = decoded.get("picture")
         avatar_url = (

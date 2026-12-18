@@ -1,0 +1,110 @@
+"""Bilingual Spanish/English localization helpers without external gettext binaries."""
+
+from django.http import HttpRequest
+from django.utils.functional import lazy
+from django.utils.translation import get_language
+from django.utils.translation.trans_real import parse_accept_lang_header
+
+DEFAULT_LANGUAGE = "es"
+SUPPORTED_LANGUAGES = ("es", "en")
+LANGUAGE_LABELS = {
+    "es": "Español",
+    "en": "English",
+}
+
+MESSAGES: dict[str, tuple[str, str]] = {
+    "invalid_firebase_token": (
+        "Token de Firebase inválido o expirado",
+        "Invalid or expired Firebase token",
+    ),
+    "auth_unavailable": (
+        "Servicio de autenticación no disponible",
+        "Authentication service unavailable",
+    ),
+    "storage_unavailable": (
+        "Servicio de carga de medios no disponible",
+        "Media upload service unavailable",
+    ),
+    "coffee_update_forbidden": (
+        "Solo quien creó este café puede actualizarlo",
+        "Only the coffee creator can update this coffee",
+    ),
+    "coffee_delete_forbidden": (
+        "Solo quien creó este café puede eliminarlo",
+        "Only the coffee creator can delete this coffee",
+    ),
+    "coffee_delete_conflict": (
+        "No se puede eliminar un café con rondas de preparación existentes; "
+        "archívalo estableciendo is_active=false",
+        "Cannot delete coffee with existing brew rounds; "
+        "archive it by setting is_active=false instead",
+    ),
+    "brew_update_forbidden": (
+        "Solo quien registró esta ronda de preparación puede actualizarla",
+        "Only the user who logged this brew round can update it",
+    ),
+    "brew_delete_forbidden": (
+        "Solo quien registró esta ronda de preparación puede eliminarla",
+        "Only the user who logged this brew round can delete it",
+    ),
+}
+
+
+def normalize_language(lang: str | None) -> str:
+    """Normalize a locale tag (e.g. 'es-CO', 'en_US') to 'es' or 'en'."""
+    if not lang:
+        return DEFAULT_LANGUAGE
+    base = lang.strip().lower().split("-", 1)[0].split("_", 1)[0]
+    if base in SUPPORTED_LANGUAGES:
+        return base
+    return DEFAULT_LANGUAGE
+
+
+def translate(es: str, en: str, lang: str | None = None) -> str:
+    """Return Spanish or English text based on explicit lang or Django's active locale."""
+    active = normalize_language(lang if lang is not None else get_language())
+    return en if active == "en" else es
+
+
+bilingual_lazy = lazy(translate, str)
+
+
+def resolve_accept_language(request: HttpRequest) -> str | None:
+    """Extract the highest-priority supported language from Accept-Language, if present."""
+    header = (request.META.get("HTTP_ACCEPT_LANGUAGE") or "").strip()
+    if not header:
+        return None
+    for lang_code, _ in parse_accept_lang_header(header):
+        base = lang_code.strip().lower().split("-", 1)[0].split("_", 1)[0]
+        if base in SUPPORTED_LANGUAGES:
+            return base
+    return None
+
+
+def resolve_request_language(request: HttpRequest) -> str:
+    """Resolve response language: Accept-Language -> auth.preferred_language -> 'es'."""
+    header_lang = resolve_accept_language(request)
+    if header_lang is not None:
+        return header_lang
+    auth_profile = getattr(request, "auth", None)
+    preferred = getattr(auth_profile, "preferred_language", None)
+    if isinstance(preferred, str) and preferred:
+        return normalize_language(preferred)
+    return DEFAULT_LANGUAGE
+
+
+def get_error_message(
+    key: str,
+    *,
+    request: HttpRequest | None = None,
+    lang: str | None = None,
+) -> str:
+    """Return a localized API error message for the given message key."""
+    es_text, en_text = MESSAGES[key]
+    if lang is not None:
+        resolved = lang
+    elif request is not None:
+        resolved = resolve_request_language(request)
+    else:
+        resolved = None
+    return translate(es_text, en_text, lang=resolved)
