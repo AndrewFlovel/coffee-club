@@ -1,0 +1,147 @@
+version: "3"
+
+vars:
+  PYTHON: uv run python
+  MANAGE: uv run python src/manage.py
+  PORT: '{{.PORT | default "8080"}}'
+  WORKERS: '{{.WORKERS | default "2"}}'
+  THREADS: '{{.THREADS | default "4"}}'
+
+tasks:
+  default:
+    desc: List all available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  install:
+    desc: Install runtime and dev dependencies with uv
+    cmds:
+      - uv sync
+
+  # --- Local Development & Django Management ---
+  dev:
+    desc: Run Django development server (0.0.0.0:$PORT)
+    cmds:
+      - "{{.MANAGE}} runserver 0.0.0.0:{{.PORT}}"
+
+  manage:
+    desc: Run any Django manage.py command (e.g. task manage -- dbshell)
+    cmds:
+      - "{{.MANAGE}} {{.CLI_ARGS}}"
+
+  makemigrations:
+    desc: Generate Django migrations (pass args after --)
+    cmds:
+      - "{{.MANAGE}} makemigrations {{.CLI_ARGS}}"
+
+  migrate:
+    desc: Apply Django migrations using default settings
+    cmds:
+      - "{{.MANAGE}} migrate {{.CLI_ARGS}}"
+
+  showmigrations:
+    desc: Show migration status
+    cmds:
+      - "{{.MANAGE}} showmigrations {{.CLI_ARGS}}"
+
+  shell:
+    desc: Open Django interactive shell
+    cmds:
+      - "{{.MANAGE}} shell"
+
+  createsuperuser:
+    desc: Create a Django Admin superuser
+    cmds:
+      - "{{.MANAGE}} createsuperuser"
+
+  # --- Testing & Quality ---
+  test:
+    desc: Run pytest suite using isolated config.settings_test
+    cmds:
+      - "{{.PYTHON}} -m pytest {{.CLI_ARGS}}"
+
+  test:verbose:
+    desc: Run pytest suite with verbose output
+    cmds:
+      - "{{.PYTHON}} -m pytest -v {{.CLI_ARGS}}"
+
+  test:check:
+    desc: Run Django system check against isolated test settings
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings_test
+    cmds:
+      - "{{.MANAGE}} check"
+
+  test:migrations:
+    desc: Verify no ungenerated model migrations exist (isolated test settings)
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings_test
+    cmds:
+      - "{{.MANAGE}} makemigrations --check --dry-run"
+
+  lint:
+    desc: Run Ruff linter
+    cmds:
+      - uv run ruff check .
+
+  lint:fix:
+    desc: Run Ruff linter with auto-fix
+    cmds:
+      - uv run ruff check --fix .
+
+  format:
+    desc: Format Python code with Ruff
+    cmds:
+      - uv run ruff format .
+
+  format:check:
+    desc: Check Python formatting with Ruff
+    cmds:
+      - uv run ruff format --check .
+
+  qa:
+    desc: Run full local QA pipeline (Django check, migrations check, Ruff, pytest)
+    cmds:
+      - task: test:check
+      - task: test:migrations
+      - task: lint
+      - task: test
+
+  # --- Production ---
+  prod:install:
+    desc: Install locked production-only dependencies
+    cmds:
+      - uv sync --frozen --no-dev
+
+  prod:check:
+    desc: Run Django deployment readiness checks
+    cmds:
+      - "{{.MANAGE}} check --deploy"
+
+  prod:migrate:
+    desc: Apply database migrations non-interactively for production
+    cmds:
+      - "{{.MANAGE}} migrate --noinput"
+
+  prod:collectstatic:
+    desc: Collect static files for WhiteNoise serving
+    cmds:
+      - "{{.MANAGE}} collectstatic --noinput"
+
+  prod:clearsessions:
+    desc: Purge expired Django sessions
+    cmds:
+      - "{{.MANAGE}} clearsessions"
+
+  prod:release:
+    desc: Run production release checks, migrations, and static collection
+    cmds:
+      - task: prod:check
+      - task: prod:migrate
+      - task: prod:collectstatic
+
+  prod:serve:
+    desc: Start Gunicorn WSGI server for production
+    cmds:
+      - uv run gunicorn --chdir src config.wsgi:application --bind 0.0.0.0:{{.PORT}} --workers {{.WORKERS}} --threads {{.THREADS}}

@@ -135,6 +135,30 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
+### Task Runner (`Taskfile.yml`)
+
+Common Django, testing, and production commands are defined in [`Taskfile.yml`](./Taskfile.yml) (compatible with [Task](https://taskfile.dev/) v3):
+
+```bash
+# Testing & QA (uses isolated config.settings_test)
+task test
+task test:check
+task test:migrations
+task lint
+task qa
+
+# Local development & general Django commands
+task dev
+task manage -- showmigrations
+
+# Production release & serving
+task prod:check
+task prod:migrate
+task prod:collectstatic
+task prod:release
+task prod:serve
+```
+
 ---
 
 ## Implementation Roadmap
