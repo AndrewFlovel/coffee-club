@@ -254,7 +254,7 @@ flowchart LR
   - Enable RLS on `coffee_group`, `coffee_userprofile`, `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting`.
   - Deny all direct PostgREST writes (`INSERT`, `UPDATE`, `DELETE`) for `anon` and `authenticated` roles (writes occur exclusively via Django's DB role).
   - Grant `SELECT` RLS policies on `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting` only to `authenticated` users whose Firebase JWT `sub` (`auth.jwt() ->> 'sub'`) maps to a `coffee_userprofile.firebase_uid` belonging to the row's `group_id`.
-- [ ] Document Supabase Storage bucket provisioning (`coffee-bags` and `brew-logs`) and Supabase Auth Third-Party Firebase provider setup (`FIREBASE_PROJECT_ID`).
+- [x] Document Supabase Storage bucket provisioning (`coffee-bags` and `brew-logs`) and Supabase Auth Third-Party Firebase provider setup (`FIREBASE_PROJECT_ID`).
 - [ ] Verify Realtime subscription filtering by `group_id` across all three Realtime-enabled tables (`coffee_coffeeoftheweek`, `coffee_brewround`, `coffee_cuptasting`).
 
 ### Files Created / Updated

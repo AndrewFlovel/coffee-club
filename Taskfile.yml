@@ -145,3 +145,19 @@ tasks:
     desc: Start Gunicorn WSGI server for production
     cmds:
       - uv run gunicorn --chdir src config.wsgi:application --bind 0.0.0.0:{{.PORT}} --workers {{.WORKERS}} --threads {{.THREADS}}
+
+  # --- Supabase Realtime, RLS & Auth Claims ---
+  supabase:apply-rls:
+    desc: Apply sql/supabase_realtime_rls.sql idempotently to Supabase PostgreSQL
+    cmds:
+      - "{{.MANAGE}} apply_supabase_rls {{.CLI_ARGS}}"
+
+  supabase:verify-rls:
+    desc: Verify Supabase Realtime publication, RLS policies, and role privileges
+    cmds:
+      - "{{.MANAGE}} verify_supabase_realtime_rls {{.CLI_ARGS}}"
+
+  supabase:sync-claims:
+    desc: Assign Firebase custom claim role=authenticated for Supabase Third-Party Auth
+    cmds:
+      - "{{.MANAGE}} sync_firebase_supabase_claims {{.CLI_ARGS}}"
