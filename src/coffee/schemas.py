@@ -366,3 +366,41 @@ class CoffeeDetailOut(CoffeeOut):
     can_delete: bool
     filters: CoffeeFiltersOut
     participated_brews: list[BrewRoundOut] = Field(default_factory=list)
+
+
+class UserCupSummaryOut(Schema):
+    user: UserSummaryOut
+    total_cups: int
+    tasting_count: int
+
+
+class MethodSummaryOut(Schema):
+    method_name: str
+    brew_count: int
+    total_cups: int
+
+
+class TopRatedCoffeeOut(Schema):
+    coffee_id: UUID
+    origin: str
+    roaster: str
+    varietal_or_process: str
+    roast_date: date
+    bag_image_path: str | None = None
+    is_active: bool
+    brew_count: int
+    tasting_count: int
+    total_cups: int
+    average_rating: float
+
+
+class GroupSummaryOut(Schema):
+    group_id: UUID
+    from_date: date | None = None
+    to_date: date | None = None
+    total_brews: int = 0
+    total_cups: int = 0
+    total_tastings: int = 0
+    cups_per_user: list[UserCupSummaryOut] = Field(default_factory=list)
+    favorite_methods: list[MethodSummaryOut] = Field(default_factory=list)
+    top_rated_coffees: list[TopRatedCoffeeOut] = Field(default_factory=list)

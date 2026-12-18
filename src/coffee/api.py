@@ -58,9 +58,13 @@ from coffee.schemas import (
     CupTastingUpsertIn,
     ErrorOut,
     GrindSizeQuery,
+    GroupSummaryOut,
     LanguageOptionOut,
+    MethodSummaryOut,
     SignedUploadIn,
     SignedUploadOut,
+    TopRatedCoffeeOut,
+    UserCupSummaryOut,
     UserProfileOut,
     UserProfileUpdateIn,
     UserSummaryOut,
@@ -469,3 +473,116 @@ def delete_my_tasting(request: HttpRequest, brew_id: UUID) -> Status[None]:
     )
     tasting.delete()
     return Status(204, None)
+
+
+@api.get("/summary", response=GroupSummaryOut, tags=["Summary"])
+def get_group_summary(
+    request: HttpRequest,
+    from_date: date | None = None,
+    to_date: date | None = None,
+) -> GroupSummaryOut:
+    """Return group-wide coffee consumption analytics across an optional brew_date window."""
+    group_id = request.auth.default_group_id
+
+    brews_qs = BrewRound.objects.filter(group_id=group_id)
+    tastings_qs = CupTasting.objects.filter(group_id=group_id, brew_round__group_id=group_id)
+
+    if from_date is not None:
+        brews_qs = brews_qs.filter(brew_date__gte=from_date)
+        tastings_qs = tastings_qs.filter(brew_round__brew_date__gte=from_date)
+    if to_date is not None:
+        brews_qs = brews_qs.filter(brew_date__lte=to_date)
+        tastings_qs = tastings_qs.filter(brew_round__brew_date__lte=to_date)
+
+    user_rows = (
+        tastings_qs.values("taster_id", "taster__display_name", "taster__avatar_url")
+        .annotate(
+            total_cups=Coalesce(Sum("cup_count"), Value(0)),
+            tasting_count=Count("id"),
+        )
+        .order_by("-total_cups", "-tasting_count", "taster__display_name", "taster_id")
+    )
+    cups_per_user = [
+        UserCupSummaryOut(
+            user=UserSummaryOut(
+                id=row["taster_id"],
+                display_name=row["taster__display_name"],
+                avatar_url=row["taster__avatar_url"],
+            ),
+            total_cups=row["total_cups"],
+            tasting_count=row["tasting_count"],
+        )
+        for row in user_rows
+    ]
+
+    method_rows = (
+        brews_qs.values("method_name")
+        .annotate(
+            brew_count=Count("id", distinct=True),
+            total_cups=Coalesce(Sum("tastings__cup_count"), Value(0)),
+        )
+        .order_by("-brew_count", "-total_cups", "method_name")
+    )
+    favorite_methods = [
+        MethodSummaryOut(
+            method_name=row["method_name"],
+            brew_count=row["brew_count"],
+            total_cups=row["total_cups"],
+        )
+        for row in method_rows
+    ]
+
+    coffee_rows = (
+        brews_qs.values(
+            "coffee_id",
+            "coffee__origin",
+            "coffee__roaster",
+            "coffee__varietal_or_process",
+            "coffee__roast_date",
+            "coffee__bag_image_path",
+            "coffee__is_active",
+        )
+        .annotate(
+            brew_count=Count("id", distinct=True),
+            tasting_count=Count("tastings__id", distinct=True),
+            total_cups=Coalesce(Sum("tastings__cup_count"), Value(0)),
+            average_rating=Avg("tastings__rating"),
+        )
+        .filter(tasting_count__gt=0)
+        .order_by(
+            "-average_rating",
+            "-total_cups",
+            "-brew_count",
+            "coffee__roaster",
+            "coffee__origin",
+            "coffee_id",
+        )
+    )
+    top_rated_coffees = [
+        TopRatedCoffeeOut(
+            coffee_id=row["coffee_id"],
+            origin=row["coffee__origin"],
+            roaster=row["coffee__roaster"],
+            varietal_or_process=row["coffee__varietal_or_process"],
+            roast_date=row["coffee__roast_date"],
+            bag_image_path=row["coffee__bag_image_path"],
+            is_active=row["coffee__is_active"],
+            brew_count=row["brew_count"],
+            tasting_count=row["tasting_count"],
+            total_cups=row["total_cups"],
+            average_rating=float(row["average_rating"]),
+        )
+        for row in coffee_rows
+    ]
+
+    return GroupSummaryOut(
+        group_id=group_id,
+        from_date=from_date,
+        to_date=to_date,
+        total_brews=sum(item.brew_count for item in favorite_methods),
+        total_cups=sum(item.total_cups for item in cups_per_user),
+        total_tastings=sum(item.tasting_count for item in cups_per_user),
+        cups_per_user=cups_per_user,
+        favorite_methods=favorite_methods,
+        top_rated_coffees=top_rated_coffees,
+    )

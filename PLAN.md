@@ -229,11 +229,11 @@ flowchart LR
 **Goal:** Provide group-wide consumption analytics across optional date ranges without N+1 query overhead.
 
 ### Tasks
-- [ ] Define `GroupSummaryOut` (and sub-schemas: `UserCupSummaryOut`, `MethodSummaryOut`, `TopRatedCoffeeOut`) in `src/coffee/schemas.py`.
-- [ ] Implement `GET /api/v1/summary` (`?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`) in `src/coffee/api.py`:
+- [x] Define `GroupSummaryOut` (and sub-schemas: `UserCupSummaryOut`, `MethodSummaryOut`, `TopRatedCoffeeOut`) in `src/coffee/schemas.py`.
+- [x] Implement `GET /api/v1/summary` (`?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`) in `src/coffee/api.py`:
   - Scope queries to `request.auth.default_group_id` and filter by `brew_date` window when `from_date` / `to_date` are provided.
   - Aggregate `cups_per_user` (sum of `CupTasting.cup_count` per taster), `favorite_methods` (brew count and total cups per `method_name`), and `top_rated_coffees` (average rating, total cups, brew count per `CoffeeOfTheWeek`).
-- [ ] Add `src/coffee/tests/test_summary.py` verifying empty-group behavior, multi-user totals, method ranking, coffee rating averages, and date-range filtering.
+- [x] Add `src/coffee/tests/test_summary.py` verifying empty-group behavior, multi-user totals, method ranking, coffee rating averages, and date-range filtering.
 
 ### Files Created / Updated
 - `src/coffee/schemas.py`, `src/coffee/api.py`
