@@ -21,14 +21,20 @@ Backend REST API for tracking a group's specialty coffee beans, brewing rounds (
 
 ```text
 coffee-club/
+├── .dockerignore
 ├── .env.example
 ├── .gitignore
 ├── .python-version
+├── Dockerfile
+├── docker-compose.yml
 ├── PLAN.md
 ├── pyproject.toml
 ├── README.md
 ├── specialty_coffee_group_tracker_technical_specification.md
+├── Taskfile.yml
 ├── uv.lock
+├── sql/
+│   └── supabase_realtime_rls.sql
 └── src/
     ├── manage.py
     ├── config/
@@ -40,12 +46,22 @@ coffee-club/
     │   └── wsgi.py
     └── coffee/
         ├── __init__.py
+        ├── admin.py
         ├── api.py
         ├── apps.py
+        ├── auth.py
         ├── health.py
+        ├── i18n.py
+        ├── models.py
+        ├── schemas.py
+        ├── management/commands/
+        │   ├── apply_supabase_rls.py
+        │   ├── sync_firebase_supabase_claims.py
+        │   └── verify_supabase_realtime_rls.py
+        ├── migrations/
+        ├── services/
+        │   └── storage.py
         └── tests/
-            ├── __init__.py
-            └── test_health.py
 ```
 
 ---
@@ -74,7 +90,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync
 ```
 
-### 3. Environment Configuration (Optional for Phase 1)
+### 3. Environment Configuration
 
 Copy [`.env.example`](./.env.example) to `.env` if you want to customize Django settings or connect to external services:
 
@@ -84,8 +100,8 @@ cp .env.example .env
 
 When `DATABASE_URL` is unset or empty, [`src/config/settings.py`](./src/config/settings.py) falls back to a local SQLite database at `db.sqlite3`. When PostgreSQL is configured via `DATABASE_URL`:
 
-- **Port `6543` (Supavisor Transaction Pooler):** configures `CONN_MAX_AGE = 0` and `DISABLE_SERVER_SIDE_CURSORS = True`.
-- **Port `5432` (Direct / Session Pooler):** configures `CONN_MAX_AGE = 60`.
+- **Port `6543` (Supavisor Transaction Pooler):** configures `CONN_MAX_AGE = 0`, `DISABLE_SERVER_SIDE_CURSORS = True`, and `OPTIONS["prepare_threshold"] = None`.
+- **Port `5432` (Direct / Session Pooler / local Postgres):** configures `CONN_MAX_AGE = 60` and `CONN_HEALTH_CHECKS = True`.
 
 | Variable | Description |
 | :--- | :--- |
@@ -93,11 +109,14 @@ When `DATABASE_URL` is unset or empty, [`src/config/settings.py`](./src/config/s
 | `DJANGO_DEBUG` | Enable debug mode (`True` / `False`) |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated allowed hostnames |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed frontend origins |
+| `CSRF_TRUSTED_ORIGINS` | Optional comma-separated trusted origins for HTTPS CSRF checks (e.g., `https://your-service.run.app`) |
+| `DJANGO_SECURE_SSL_REDIRECT` | Override HTTPS redirect behavior (defaults to `True` when `DJANGO_DEBUG=False`; `/health` and `/health/ready` are always exempt) |
+| `DJANGO_LOG_LEVEL` | Application log level written to stdout (default: `INFO`) |
 | `DATABASE_URL` | PostgreSQL connection URI (falls back to SQLite if omitted) |
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key for server-side Storage operations |
 | `FIREBASE_PROJECT_ID` | Firebase project ID for ID token verification |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Path to Firebase/GCP service account JSON (for non-GCP environments) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path or JSON string for Firebase/GCP service account credentials (non-GCP environments) |
 
 ---
 
@@ -107,15 +126,26 @@ When `DATABASE_URL` is unset or empty, [`src/config/settings.py`](./src/config/s
 uv run python src/manage.py runserver 0.0.0.0:8080
 ```
 
-### Currently Available Endpoints (Phase 1)
+### API Endpoints
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Unauthenticated | Liveness probe returning `200 {"status": "ok"}` without DB or external calls |
 | `GET` | `/health/ready` | Unauthenticated | Readiness probe executing `SELECT 1` (`200 {"status": "ok", "database": "ok"}` or `503 {"status": "error", "database": "unavailable"}`) |
+| `GET` | `/api/v1/meta` | Unauthenticated | Active language (`es` default / `en`), supported languages, and localized `GrindSize` labels |
+| `GET` | `/api/v1/me` | Firebase Bearer | Fetch or auto-provision current `UserProfile` |
+| `PATCH` | `/api/v1/me` | Firebase Bearer | Update `display_name`, `avatar_url`, or `preferred_language` |
+| `POST` | `/api/v1/uploads/signed-url` | Firebase Bearer | Generate a signed Supabase Storage upload URL (`coffee-bags` or `brew-logs`) |
+| `GET` / `POST` | `/api/v1/coffees` | Firebase Bearer | List coffees (optional `?is_active=true\|false`) or create a Coffee of the Week |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/coffees/{coffee_id}` | Firebase Bearer | Coffee detail with participated brews & filter facets; owner-only `PATCH`/`DELETE` (`409` if brews exist) |
+| `GET` / `POST` | `/api/v1/brews` | Firebase Bearer | List brewing rounds (optional `?coffee_id=&brew_date=`) or log a new round with auto-ratio |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/brews/{brew_id}` | Firebase Bearer | Brew detail with tastings & live aggregates; owner-only `PATCH`/`DELETE` |
+| `PUT` / `DELETE` | `/api/v1/brews/{brew_id}/tastings/me` | Firebase Bearer | Idempotent upsert or delete of current user's tasting for a brew round |
+| `GET` | `/api/v1/summary` | Firebase Bearer | Group consumption summary (cups per user, favorite methods, top-rated coffees; optional `?from_date=&to_date=`) |
 | `GET` | `/api/v1/docs` | Unauthenticated | Interactive OpenAPI (Swagger UI) documentation |
 | `GET` | `/api/v1/openapi.json` | Unauthenticated | OpenAPI 3.1 JSON schema |
 | `*` | `/admin/` | Django session | Django Admin interface |
+| `*` | `/i18n/` | Django session | Django language switcher (`es` / `en`) |
 
 ---
 
@@ -163,6 +193,141 @@ task supabase:apply-rls
 task supabase:verify-rls
 task supabase:verify-rls -- --simulate-rls
 task supabase:sync-claims -- --all
+
+# Docker Compose (Phase 9)
+task docker:build
+task docker:up
+task docker:migrate
+task docker:prod:up
+task docker:prod:migrate
+task docker:prod:down
+```
+
+---
+
+## Docker & Local Compose
+
+[`Dockerfile`](./Dockerfile) builds a production-hardened image using `python:3.12-slim`, `uv sync --frozen --no-dev`, runtime `libpq5`, build-time `collectstatic` (served via WhiteNoise `CompressedManifestStaticFilesStorage`), a non-root `appuser` (UID `10001`), a `HEALTHCHECK` against `GET /health`, and Gunicorn listening on `${PORT:-8080}`.
+
+### 1. Local Development (Offline PostgreSQL 16)
+
+By default [`docker-compose.yml`](./docker-compose.yml) starts a local `postgres:16-alpine` container (`db`) and connects `web` to it via `DOCKER_DATABASE_URL`, so you can run and test the API without live Supabase or Firebase credentials:
+
+```bash
+# Build and start db + web (applies migrations automatically)
+docker compose up --build
+
+# Or run detached
+docker compose up --build -d
+docker compose logs -f web
+
+# Verify probes & docs
+curl -i http://localhost:8080/health
+curl -i http://localhost:8080/health/ready
+curl -i http://localhost:8080/api/v1/meta
+curl -i -H "Accept-Language: en" http://localhost:8080/api/v1/meta
+
+# Stop containers
+docker compose down
+```
+
+- **Optional Firebase credentials:** place your service account JSON inside `./secrets/` (gitignored). It is mounted read-only at `/secrets`.
+- **Connecting to Supabase instead of local Postgres:** set `DOCKER_DATABASE_URL` in your shell to your Supabase PostgreSQL URI (port `5432` or `6543`) when starting Compose.
+
+### 2. Verify the Unmodified Production Image (`--profile prod`)
+
+Run the exact production Gunicorn container (no `./src` bind mount, baked WhiteNoise static assets, non-root `appuser`, and Docker `HEALTHCHECK`) locally over HTTP on port `8081`:
+
+```bash
+docker compose --profile prod up --build -d web-prod
+docker compose --profile prod exec web-prod id
+docker compose --profile prod exec web-prod python src/manage.py migrate --noinput
+
+# Probe Gunicorn, database readiness, and WhiteNoise static assets
+curl -i http://localhost:8081/health
+curl -i http://localhost:8081/health/ready
+curl -i http://localhost:8081/static/admin/css/base.css
+
+# Tear down
+docker compose --profile prod down
+```
+
+---
+
+## GCP Cloud Run Deployment
+
+Replace placeholders (`PROJECT_ID`, `REGION`, `REPO`, `SERVICE`, `JOB`) with your GCP project values.
+
+### 1. Build & Push to Google Artifact Registry
+
+```bash
+export PROJECT_ID="your-gcp-project-id"
+export REGION="us-central1"
+export REPO="coffee-club"
+export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/backend:$(git rev-parse --short HEAD)"
+
+gcloud artifacts repositories create "${REPO}" \
+  --repository-format=docker \
+  --location="${REGION}" \
+  --project="${PROJECT_ID}"
+
+gcloud auth configure-docker "${REGION}-docker.pkg.dev"
+docker build -t "${IMAGE}" .
+docker push "${IMAGE}"
+```
+
+### 2. Store Secrets in Secret Manager
+
+Store sensitive runtime values in GCP Secret Manager (use Supabase's Supavisor **transaction pooler port `6543`** for `DATABASE_URL`):
+
+```bash
+printf "%s" "$(python -c 'import secrets; print(secrets.token_urlsafe(50))')" | \
+  gcloud secrets create django-secret-key --data-file=- --project="${PROJECT_ID}"
+
+printf "%s" "postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres" | \
+  gcloud secrets create database-url --data-file=- --project="${PROJECT_ID}"
+
+printf "%s" "your-supabase-service-role-key" | \
+  gcloud secrets create supabase-service-role-key --data-file=- --project="${PROJECT_ID}"
+```
+
+Grant the Cloud Run runtime service account access to read secrets (`roles/secretmanager.secretAccessor`) and verify Firebase Auth tokens (`roles/firebaseauth.viewer` or Firebase Admin SDK role via Application Default Credentials — no static JSON key file needed on GCP).
+
+### 3. Run Database Migrations as a Cloud Run Job (Before Shifting Traffic)
+
+```bash
+gcloud run jobs create coffee-club-migrate \
+  --image="${IMAGE}" \
+  --region="${REGION}" \
+  --project="${PROJECT_ID}" \
+  --service-account="coffee-club-run@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --command="python" \
+  --args="src/manage.py,migrate,--noinput" \
+  --set-env-vars="DJANGO_DEBUG=False,DJANGO_ALLOWED_HOSTS=.run.app" \
+  --set-secrets="DJANGO_SECRET_KEY=django-secret-key:latest,DATABASE_URL=database-url:latest"
+
+gcloud run jobs execute coffee-club-migrate --region="${REGION}" --project="${PROJECT_ID}" --wait
+```
+
+*(Optional, after initial migration against Supabase: run `python src/manage.py apply_supabase_rls` via a one-off job execution.)*
+
+### 4. Deploy the Cloud Run Service with Probes
+
+Configure startup/liveness probes on `GET /health` and readiness checks on `GET /health/ready`. Both paths are exempted from `SECURE_SSL_REDIRECT` in [`src/config/settings.py`](./src/config/settings.py):
+
+```bash
+gcloud run deploy coffee-club-api \
+  --image="${IMAGE}" \
+  --region="${REGION}" \
+  --project="${PROJECT_ID}" \
+  --service-account="coffee-club-run@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --allow-unauthenticated \
+  --port=8080 \
+  --set-env-vars="DJANGO_DEBUG=False,DJANGO_ALLOWED_HOSTS=.run.app,CORS_ALLOWED_ORIGINS=https://your-frontend.app,CSRF_TRUSTED_ORIGINS=https://your-service.run.app,SUPABASE_URL=https://[project-ref].supabase.co,FIREBASE_PROJECT_ID=your-firebase-project-id" \
+  --set-secrets="DJANGO_SECRET_KEY=django-secret-key:latest,DATABASE_URL=database-url:latest,SUPABASE_SERVICE_ROLE_KEY=supabase-service-role-key:latest" \
+  --startup-probe="httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=5,periodSeconds=5,failureThreshold=6" \
+  --liveness-probe="httpGet.path=/health,httpGet.port=8080,periodSeconds=30,failureThreshold=3" \
+  --readiness-probe="httpGet.path=/health/ready,httpGet.port=8080,periodSeconds=10,failureThreshold=3"
 ```
 
 ---
@@ -374,6 +539,6 @@ Development follows vertical slices tracked in [PLAN.md](./PLAN.md):
 - **Phase 5 (Complete):** Backend i18n (`es`/`en`), Brewing Rounds ("Método del Día") & ratio calculation (`/api/v1/brews`)
 - **Phase 6 (Complete):** Cup Tastings upsert & live aggregates (`/api/v1/brews/{brew_id}/tastings/me`)
 - **Phase 7 (Complete):** Group consumption analytics (`/api/v1/summary`)
-- **Phase 8 (Prepared — ready to apply & verify on Supabase):** Supabase Realtime publication, Firebase Third-Party Auth, RLS policies & Storage setup
-- **Phase 9:** Dockerfile, `docker-compose.yml`, GCP Cloud Run deployment & final QA
+- **Phase 8 (Prepared — deferred until Supabase/Firebase cloud setup):** Supabase Realtime publication, Firebase Third-Party Auth, RLS policies & Storage setup
+- **Phase 9 (Complete — cloud deploy deferred until Supabase/Firebase setup):** Dockerfile, `docker-compose.yml`, Supavisor/WhiteNoise/proxy hardening, GCP Cloud Run docs & MVP QA
 - **Phase 10:** Web Frontend SPA (`es` primary / `en` switcher)

@@ -272,22 +272,22 @@ flowchart LR
 **Goal:** Package the application in a production-hardened Docker image using `uv`, configure local Compose and GCP Cloud Run deployment, and pass every MVP acceptance criterion.
 
 ### Tasks
-- [ ] Configure production DB & static settings in `src/config/settings.py`:
-  - Support Supavisor transaction pooler (port `6543`) with `DISABLE_SERVER_SIDE_CURSORS = True` and `CONN_MAX_AGE = 0` (vs. `CONN_MAX_AGE = 60` on port `5432`).
-  - Configure `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` and WhiteNoise static file serving for Django Admin / OpenAPI assets.
-- [ ] Create `.dockerignore` and `Dockerfile`:
+- [x] Configure production DB & static settings in `src/config/settings.py`:
+  - Support Supavisor transaction pooler (port `6543`) with `DISABLE_SERVER_SIDE_CURSORS = True`, `CONN_MAX_AGE = 0`, and `OPTIONS["prepare_threshold"] = None` (vs. `CONN_MAX_AGE = 60` and `CONN_HEALTH_CHECKS = True` on port `5432`).
+  - Configure `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, `SECURE_REDIRECT_EXEMPT = [r"^health(?:/ready)?$"]`, and WhiteNoise `CompressedManifestStaticFilesStorage` static file serving for Django Admin / OpenAPI assets.
+- [x] Create `.dockerignore` and `Dockerfile`:
   - Base image `python:3.12-slim` with `uv` binary, `pyproject.toml`, and `uv.lock`.
-  - Run `uv sync --frozen --no-dev` alongside `libpq` runtime libs, copy `src/`, run `collectstatic --noinput`, switch to non-root `appuser`.
-  - Define `HEALTHCHECK` calling `GET /health` and entrypoint `gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8080} --workers 2 --threads 4`.
-- [ ] Create `docker-compose.yml` mapping `8080:8080`, loading `.env`, mounting local Firebase service account credentials, and running `python manage.py runserver 0.0.0.0:8080` (with optional local PostgreSQL service for offline development).
-- [ ] Write `README.md` covering local `uv` setup, running `pytest` / `ruff`, `docker compose` usage, GCP Artifact Registry push, Secret Manager bindings, Cloud Run migration job (`python manage.py migrate --noinput`), and Cloud Run startup/liveness (`/health`) + readiness (`/health/ready`) probe configuration.
-- [ ] Run final verification pass against all 6 Acceptance Criteria in Section 8 of the specification:
+  - Run `uv sync --frozen --no-dev` alongside `libpq` runtime libs, copy `src/` and `sql/`, run `collectstatic --noinput`, switch to non-root `appuser`.
+  - Define `HEALTHCHECK` calling `GET /health` and entrypoint `gunicorn --chdir /app/src config.wsgi:application --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-4}`.
+- [x] Create `docker-compose.yml` mapping `8080:8080`, loading `.env`, mounting local Firebase service account credentials, and running `python src/manage.py runserver 0.0.0.0:8080` (with bundled local PostgreSQL 16 service for offline development and `--profile prod` Gunicorn verification on port `8081`).
+- [x] Write `README.md` covering local `uv` setup, running `pytest` / `ruff`, `docker compose` usage, GCP Artifact Registry push, Secret Manager bindings, Cloud Run migration job (`python src/manage.py migrate --noinput`), and Cloud Run startup/liveness (`/health`) + readiness (`/health/ready`) probe configuration.
+- [x] Run final verification pass against all 6 Acceptance Criteria in Section 8 of the specification *(Criteria 1–5 verified via pytest with mocked Firebase/Supabase boundaries; Criterion 6 verified locally via `docker compose` dev + `--profile prod` Gunicorn against PostgreSQL 16; live Supabase/Firebase/GCP Cloud Run deploy deferred)*:
   1. `401` on unauthenticated requests; auto-created and reused `UserProfile`.
   2. Invalid `grind_size` returns `422`; `dose_yield_ratio` persists accurately on create and update.
   3. Idempotent `PUT /api/v1/brews/{brew_id}/tastings/me` updates in place; invalid ratings (`<1` or `>5`) return `422`.
   4. `403` on unauthorized `PATCH` / `DELETE` across coffees and brew rounds; `409` when deleting a coffee with brews.
   5. `POST /api/v1/uploads/signed-url` returns valid signed upload payload with `{bucket}/{object_path}`.
-  6. Identical Docker image builds and passes migrations, `/health`, and `/health/ready` locally and on Cloud Run.
+  6. Identical Docker image builds and passes migrations, `/health`, and `/health/ready` locally *(Cloud Run deployment deferred until Supabase and Firebase are configured)*.
 
 ### Files Created / Updated
 - `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `README.md`

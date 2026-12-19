@@ -9,6 +9,23 @@ SECRET_KEY = "test-only-secret-key"
 DEBUG = False
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
 
+# Disable HTTPS redirects / secure cookie enforcement for Django's HTTP test client.
+SECURE_SSL_REDIRECT = False
+SESSION_COOKIE_SECURE = False
+CSRF_COOKIE_SECURE = False
+SECURE_HSTS_SECONDS = 0
+
+# Avoid WhiteNoise manifest/directory warnings when running isolated pytest runs.
+STATIC_ROOT = None
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
+
 test_database_url = os.environ.get("TEST_DATABASE_URL", "").strip()
 if test_database_url:
     DATABASES = {"default": env.db_url_config(test_database_url)}

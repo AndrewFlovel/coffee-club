@@ -161,3 +161,44 @@ tasks:
     desc: Assign Firebase custom claim role=authenticated for Supabase Third-Party Auth
     cmds:
       - "{{.MANAGE}} sync_firebase_supabase_claims {{.CLI_ARGS}}"
+
+  # --- Docker Compose (Offline Local PostgreSQL & Prod Image Verification) ---
+  docker:build:
+    desc: Build the Docker image via docker compose
+    cmds:
+      - docker compose build {{.CLI_ARGS}}
+
+  docker:up:
+    desc: Start local PostgreSQL and Django dev server via docker compose
+    cmds:
+      - docker compose up --build {{.CLI_ARGS}}
+
+  docker:down:
+    desc: Stop docker compose services
+    cmds:
+      - docker compose down {{.CLI_ARGS}}
+
+  docker:logs:
+    desc: Tail docker compose logs
+    cmds:
+      - docker compose logs -f {{.CLI_ARGS}}
+
+  docker:migrate:
+    desc: Run Django migrations inside the web container
+    cmds:
+      - docker compose exec web python src/manage.py migrate --noinput
+
+  docker:prod:up:
+    desc: Start local PostgreSQL and the unmodified production Gunicorn image (port 8081)
+    cmds:
+      - docker compose --profile prod up --build {{.CLI_ARGS}} web-prod
+
+  docker:prod:migrate:
+    desc: Run Django migrations inside the production Gunicorn container
+    cmds:
+      - docker compose --profile prod exec web-prod python src/manage.py migrate --noinput
+
+  docker:prod:down:
+    desc: Stop docker compose services including the prod profile
+    cmds:
+      - docker compose --profile prod down {{.CLI_ARGS}}

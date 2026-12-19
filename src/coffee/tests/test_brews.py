@@ -293,9 +293,7 @@ def test_list_brews_ordering_filters_and_group_isolation(
     BrewRound.objects.filter(id=brew_same_late["id"]).update(
         created_at=base_time + timedelta(minutes=5)
     )
-    BrewRound.objects.filter(id=brew_old["id"]).update(
-        created_at=base_time + timedelta(minutes=10)
-    )
+    BrewRound.objects.filter(id=brew_old["id"]).update(created_at=base_time + timedelta(minutes=10))
 
     # Foreign group brew must stay invisible
     other_group = Group.objects.create(name="Otro Club", slug="otro-club")
