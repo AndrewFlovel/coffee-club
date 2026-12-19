@@ -1,0 +1,41 @@
+# Version control
+.git/
+.gitignore
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local data & generated assets
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+
+# Environment & secrets
+.env
+.env.*
+secrets/
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Docs & local tooling
+README.md
+PLAN.md
+Taskfile.yml
+specialty_coffee_group_tracker_technical_specification.md
+docker-compose*.yml
+Dockerfile

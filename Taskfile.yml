@@ -161,3 +161,34 @@ tasks:
     desc: Assign Firebase custom claim role=authenticated for Supabase Third-Party Auth
     cmds:
       - "{{.MANAGE}} sync_firebase_supabase_claims {{.CLI_ARGS}}"
+
+  # --- Docker & Local Compose ---
+  docker:build:
+    desc: Build the production Docker image
+    cmds:
+      - docker build -t coffee-club-api:local .
+
+  docker:up:
+    desc: Start the API container via docker compose (uses .env DATABASE_URL or SQLite)
+    cmds:
+      - docker compose up --build {{.CLI_ARGS}}
+
+  docker:up:local-db:
+    desc: Start the API container with an offline PostgreSQL service
+    cmds:
+      - docker compose --profile local-db up --build {{.CLI_ARGS}}
+
+  docker:down:
+    desc: Stop and remove docker compose containers
+    cmds:
+      - docker compose --profile local-db down {{.CLI_ARGS}}
+
+  docker:migrate:
+    desc: Run Django migrations inside the API container
+    cmds:
+      - docker compose exec api python manage.py migrate --noinput
+
+  docker:logs:
+    desc: Tail docker compose logs
+    cmds:
+      - docker compose logs -f {{.CLI_ARGS}}
