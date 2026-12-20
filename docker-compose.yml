@@ -17,6 +17,7 @@ services:
 
   web:
     build: .
+    image: coffee-club-api:local
     ports:
       - "${PORT:-8080}:8080"
     env_file:
@@ -29,15 +30,18 @@ services:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://coffee:coffee@db:5432/coffee_club}
     volumes:
       - ./src:/app/src
+      - ./sql:/app/sql:ro
       - ./secrets:/secrets:ro
     depends_on:
       db:
         condition: service_healthy
     command: ["sh", "-c", "python src/manage.py migrate --noinput && exec python src/manage.py runserver 0.0.0.0:8080"]
+    restart: unless-stopped
 
   web-prod:
     profiles: ["prod"]
     build: .
+    image: coffee-club-api:local
     ports:
       - "${PROD_PORT:-8081}:8080"
     env_file:

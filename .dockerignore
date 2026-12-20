@@ -1,36 +1,37 @@
 # Version control
-.git
+.git/
 .gitignore
 
 # Python / uv
-.venv
-__pycache__
+.venv/
+__pycache__/
 *.py[cod]
 *$py.class
-*.egg-info
-.pytest_cache
-.ruff_cache
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 .coverage
-htmlcov
+htmlcov/
 
-# Django / Local data
+# Django / Local data & generated assets
 db.sqlite3
 db.sqlite3-*
-staticfiles
-media
+staticfiles/
+media/
 
 # Environment & Secrets
 .env
 .env.*
-secrets
+secrets/
 *firebase-adminsdk*.json
 *service-account*.json
 
 # Editors, OS & non-runtime files
-.vscode
-.idea
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
 *.md
 Taskfile.yml
 docker-compose*.yml
+Dockerfile

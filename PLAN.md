@@ -273,11 +273,11 @@ flowchart LR
 
 ### Tasks
 - [x] Configure production DB & static settings in `src/config/settings.py`:
-  - Support Supavisor transaction pooler (port `6543`) with `DISABLE_SERVER_SIDE_CURSORS = True`, `CONN_MAX_AGE = 0`, and `OPTIONS["prepare_threshold"] = None` (vs. `CONN_MAX_AGE = 60` and `CONN_HEALTH_CHECKS = True` on port `5432`).
+  - Support Supavisor transaction pooler (port `6543`) with `DISABLE_SERVER_SIDE_CURSORS = True`, `CONN_MAX_AGE = 0`, `CONN_HEALTH_CHECKS = False`, and `OPTIONS["prepare_threshold"] = None` (vs. `CONN_MAX_AGE = 60`, `CONN_HEALTH_CHECKS = True`, and `DISABLE_SERVER_SIDE_CURSORS = False` on port `5432`).
   - Configure `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, `SECURE_REDIRECT_EXEMPT = [r"^health(?:/ready)?$"]`, and WhiteNoise `CompressedManifestStaticFilesStorage` static file serving for Django Admin / OpenAPI assets.
 - [x] Create `.dockerignore` and `Dockerfile`:
-  - Base image `python:3.12-slim` with `uv` binary, `pyproject.toml`, and `uv.lock`.
-  - Run `uv sync --frozen --no-dev` alongside `libpq` runtime libs, copy `src/` and `sql/`, run `collectstatic --noinput`, switch to non-root `appuser`.
+  - Multi-stage `python:3.12-slim` image (`builder` + `runtime`) with `uv` binary, `pyproject.toml`, and `uv.lock`.
+  - Run `uv sync --frozen --no-dev` alongside `libpq5` runtime lib, copy `src/` and `sql/`, run `collectstatic --noinput`, switch to non-root `appuser` (`--home-dir /app`).
   - Define `HEALTHCHECK` calling `GET /health` and entrypoint `gunicorn --chdir /app/src config.wsgi:application --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-4}`.
 - [x] Create `docker-compose.yml` mapping `8080:8080`, loading `.env`, mounting local Firebase service account credentials, and running `python src/manage.py runserver 0.0.0.0:8080` (with bundled local PostgreSQL 16 service for offline development and `--profile prod` Gunicorn verification on port `8081`).
 - [x] Write `README.md` covering local `uv` setup, running `pytest` / `ruff`, `docker compose` usage, GCP Artifact Registry push, Secret Manager bindings, Cloud Run migration job (`python src/manage.py migrate --noinput`), and Cloud Run startup/liveness (`/health`) + readiness (`/health/ready`) probe configuration.

@@ -24,6 +24,7 @@ def test_configure_database_supavisor_port_6543_settings(tmp_path: Path):
     assert "postgresql" in db_config["ENGINE"]
     assert db_config["CONN_MAX_AGE"] == 0
     assert db_config["DISABLE_SERVER_SIDE_CURSORS"] is True
+    assert db_config["CONN_HEALTH_CHECKS"] is False
     assert db_config["OPTIONS"]["prepare_threshold"] is None
 
 
@@ -34,16 +35,31 @@ def test_configure_database_direct_or_session_port_5432_settings(tmp_path: Path)
     assert "postgresql" in db_config["ENGINE"]
     assert db_config["CONN_MAX_AGE"] == 60
     assert db_config["CONN_HEALTH_CHECKS"] is True
-    assert not db_config.get("DISABLE_SERVER_SIDE_CURSORS")
+    assert db_config["DISABLE_SERVER_SIDE_CURSORS"] is False
+
+
+def test_configure_database_postgres_without_explicit_port(tmp_path: Path):
+    url = "postgresql://coffee:coffee@localhost/coffee_club"
+    db_config = prod_settings.configure_database(url, tmp_path)
+
+    assert "postgresql" in db_config["ENGINE"]
+    assert db_config["CONN_MAX_AGE"] == 60
+    assert db_config["CONN_HEALTH_CHECKS"] is True
+    assert db_config["DISABLE_SERVER_SIDE_CURSORS"] is False
 
 
 def test_production_settings_proxy_and_whitenoise_storage():
     assert prod_settings.SECURE_PROXY_SSL_HEADER == ("HTTP_X_FORWARDED_PROTO", "https")
+    assert prod_settings.SECURE_CONTENT_TYPE_NOSNIFF is True
     assert (
         prod_settings.STORAGES["staticfiles"]["BACKEND"]
         == "whitenoise.storage.CompressedManifestStaticFilesStorage"
     )
     assert r"^health(?:/ready)?$" in prod_settings.SECURE_REDIRECT_EXEMPT
+
+    security_idx = prod_settings.MIDDLEWARE.index("django.middleware.security.SecurityMiddleware")
+    whitenoise_idx = prod_settings.MIDDLEWARE.index("whitenoise.middleware.WhiteNoiseMiddleware")
+    assert whitenoise_idx == security_idx + 1
 
 
 @pytest.mark.django_db

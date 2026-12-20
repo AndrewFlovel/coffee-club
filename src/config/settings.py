@@ -87,12 +87,14 @@ def configure_database(database_url: str, base_dir: Path) -> dict[str, Any]:
         if db_port == "6543":
             config["CONN_MAX_AGE"] = 0
             config["DISABLE_SERVER_SIDE_CURSORS"] = True
+            config["CONN_HEALTH_CHECKS"] = False
             options = dict(config.get("OPTIONS") or {})
             options.setdefault("prepare_threshold", None)
             config["OPTIONS"] = options
         else:
             config["CONN_MAX_AGE"] = 60
             config["CONN_HEALTH_CHECKS"] = True
+            config["DISABLE_SERVER_SIDE_CURSORS"] = False
 
     return config
 
@@ -171,6 +173,11 @@ LOGGING = {
         "django": {
             "handlers": ["console"],
             "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "django.request": {
+            "handlers": ["console"],
+            "level": "WARNING",
             "propagate": False,
         },
         "coffee": {
