@@ -83,6 +83,30 @@ def test_cors_allows_accept_language_and_authorization_preflight(client):
     assert "accept-language" in allowed_headers
 
 
+def test_configure_cors_allowed_origins_appends_dev_origins_in_debug_mode():
+    origins = prod_settings.configure_cors_allowed_origins(
+        [" http://localhost:3000 ", " ", "https://app.example.com"],
+        debug=True,
+    )
+
+    assert origins == [
+        "http://localhost:3000",
+        "https://app.example.com",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
+    ]
+
+
+def test_configure_cors_allowed_origins_is_strict_when_debug_false():
+    origins = prod_settings.configure_cors_allowed_origins(
+        [" http://localhost:3000 ", "", "https://app.example.com"],
+        debug=False,
+    )
+
+    assert origins == ["http://localhost:3000", "https://app.example.com"]
+
+
 @pytest.mark.django_db
 @override_settings(
     SECURE_SSL_REDIRECT=True,

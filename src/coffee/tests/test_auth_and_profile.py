@@ -10,7 +10,7 @@ from django.db.models import ProtectedError
 from django.utils import translation
 from firebase_admin import auth as firebase_auth
 
-from coffee.auth import get_firebase_app, humanize_email_local_part
+from coffee.auth import get_firebase_app, humanize_email_local_part, resolve_credentials_path
 from coffee.models import DEFAULT_GROUP_NAME, DEFAULT_GROUP_SLUG, Group, UserProfile
 
 
@@ -443,6 +443,31 @@ def test_get_firebase_app_initializes_from_inline_json_path_or_adc(settings):
     existing_app = MagicMock()
     with patch("coffee.auth.firebase_admin.get_app", return_value=existing_app):
         assert get_firebase_app() is existing_app
+
+
+def test_resolve_credentials_path_handles_windows_relative_and_docker_paths(
+    settings, tmp_path, monkeypatch
+):
+    repo_root = tmp_path / "repo"
+    creds_file = repo_root / "secrets" / "test-firebase-sa.json"
+    creds_file.parent.mkdir(parents=True)
+    creds_file.write_text('{"type": "service_account"}', encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    settings.REPO_ROOT = repo_root
+
+    # Windows backslash relative path resolves via REPO_ROOT on host or /secrets in Docker
+    assert resolve_credentials_path(r"secrets\test-firebase-sa.json") == str(creds_file)
+
+    # POSIX container path resolves via REPO_ROOT when /secrets does not exist on host
+    assert resolve_credentials_path("/secrets/test-firebase-sa.json") == str(creds_file)
+
+    # Non-existent paths fall back to the forward-slash normalized string
+    assert (
+        resolve_credentials_path(r"missing\dir\service-account.json")
+        == "missing/dir/service-account.json"
+    )
 
 
 def test_admin_registers_group_and_user_profile():

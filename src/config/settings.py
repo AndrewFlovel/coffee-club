@@ -132,7 +132,25 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-CORS_ALLOWED_ORIGINS = [origin.strip() for origin in env("CORS_ALLOWED_ORIGINS") if origin.strip()]
+DEV_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+
+
+def configure_cors_allowed_origins(configured_origins: list[str], *, debug: bool) -> list[str]:
+    """Strip configured origins and include local SPA dev origins when DEBUG is enabled."""
+    origins = [origin.strip() for origin in configured_origins if origin.strip()]
+    if debug:
+        for dev_origin in DEV_CORS_ORIGINS:
+            if dev_origin not in origins:
+                origins.append(dev_origin)
+    return origins
+
+
+CORS_ALLOWED_ORIGINS = configure_cors_allowed_origins(env("CORS_ALLOWED_ORIGINS"), debug=DEBUG)
 CORS_ALLOW_HEADERS = [
     *default_headers,
     "accept-language",

@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 import firebase_admin
@@ -17,6 +18,25 @@ from coffee.i18n import get_error_message, translate
 from coffee.models import DEFAULT_GROUP_SLUG, Group, UserProfile
 
 _firebase_app_lock = threading.Lock()
+
+
+def resolve_credentials_path(raw_path: str) -> str:
+    """Resolve Windows/relative credential paths across host and Docker (/secrets) layouts."""
+    normalized = raw_path.strip().replace("\\", "/")
+    relative_part = normalized.lstrip("/").removeprefix("./")
+
+    candidates: list[Path] = [Path(normalized)]
+    if relative_part:
+        candidates.append(Path("/") / relative_part)
+        repo_root = getattr(settings, "REPO_ROOT", None)
+        if repo_root:
+            candidates.append(Path(repo_root) / relative_part)
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+
+    return normalized
 
 
 def get_firebase_app() -> firebase_admin.App:
@@ -36,7 +56,7 @@ def get_firebase_app() -> firebase_admin.App:
         if raw_creds.startswith("{"):
             cred = credentials.Certificate(json.loads(raw_creds))
         elif raw_creds:
-            cred = credentials.Certificate(raw_creds)
+            cred = credentials.Certificate(resolve_credentials_path(raw_creds))
         else:
             cred = None
 
