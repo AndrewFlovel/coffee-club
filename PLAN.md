@@ -340,23 +340,27 @@ flowchart LR
 **Goal:** Build a responsive Web SPA in `frontend/` with **Spanish (`es`) as the primary/default language** and an instant **English (`en`) language switcher**, wired to Firebase Auth, the Django Ninja REST API (`/api/v1/*`), the Google ADK guided cup-tasting form, Supabase Storage direct uploads, and Supabase Realtime live updates.
 
 ### Tasks
-- [ ] Scaffold `frontend/` with **React + TypeScript + Vite**, configuring `i18next` / `react-i18next` with `fallbackLng: "es"`, `lng: "es"`, and complete `locales/es/common.json` + `locales/en/common.json` translation dictionaries.
-- [ ] Build typed API client (`frontend/src/api/client.ts`) that:
+- [x] Scaffold `frontend/` with **React + TypeScript + Vite**, configuring `i18next` / `react-i18next` with `fallbackLng: "es"`, `lng: "es"`, and complete `locales/es/common.json` + `locales/en/common.json` translation dictionaries.
+- [x] Build typed API client (`frontend/src/api/client.ts`) that:
   - Attaches Firebase `Authorization: Bearer <ID_TOKEN>` and the active `Accept-Language: es|en` header to every request.
   - Fetches `GET /api/v1/meta` to render localized `GrindSize` and `knowledge_levels` (`0–5`) labels from the backend and syncs user-selected language and coffee `knowledge_level` changes via `PATCH /api/v1/me`.
-- [ ] Implement header & profile **ES / EN language switcher** and **Coffee Knowledge Level (`0–5`) selector**, persisting language preference in `localStorage`, updating `i18next`, and formatting dates/numbers via `Intl.DateTimeFormat` / `Intl.NumberFormat` (`es` vs `en`).
-- [ ] Implement core UI flows in Spanish with full English switching:
+- [x] Implement header & profile **ES / EN language switcher** and **Coffee Knowledge Level (`0–5`) selector**, persisting language preference in `localStorage`, updating `i18next`, and formatting dates/numbers via `Intl.DateTimeFormat` / `Intl.NumberFormat` (`es` vs `en`).
+- [x] Implement core UI flows in Spanish with full English switching:
   - Firebase Auth sign-in/sign-out and User Profile settings (`display_name`, `avatar_url`, `preferred_language`, `knowledge_level` `0–5`).
   - **Cafés de la Semana / Coffees of the Week:** active/archived list, detail view with participated brews & filter facets (`search`, `method_name`, `grind_size`, `from_date`, `to_date`), create/edit/archive forms, and coffee bag image upload via `POST /api/v1/uploads/signed-url`.
   - **Rondas de Preparación / Brewing Rounds ("Método del Día"):** log/edit/delete rounds with live `dose:yield` preview and brew setup image upload.
   - **Catas Guiadas por Agente / Guided Cup Tastings:** load the 3 adaptive ADK questions (`GET /api/v1/brews/{brew_id}/tastings/agent/questions`), render `single_select`, `multi_select`, and `open` inputs dynamically alongside `cup_count` (and optional rating override), submit via `POST /api/v1/brews/{brew_id}/tastings/agent/submit` (plus direct edit/delete via `PUT/DELETE /api/v1/brews/{brew_id}/tastings/me`), and display live group cup counters updated via Supabase Realtime (`postgres_changes` filtered by `group_id`).
   - **Resumen del Grupo / Group Summary:** consumption analytics across date ranges (`GET /api/v1/summary`).
-- [ ] Add frontend unit/component tests (Vitest + Testing Library) verifying Spanish default rendering, switching to English across screens, `Accept-Language` header propagation, dynamic rendering of ADK `single_select`/`multi_select`/`open` tasting questions, and form/API integration; configure CORS & `docker-compose.yml` frontend service (or static build serving).
+- [x] Add frontend unit/component tests (Vitest + Testing Library) verifying Spanish default rendering, switching to English across screens, `Accept-Language` header propagation, dynamic rendering of ADK `single_select`/`multi_select`/`open` tasting questions, and form/API integration; configure CORS & `docker-compose.yml` frontend service (or static build serving).
 
 ### Files Created / Updated
-- `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/i18n/{index.ts, locales/es/common.json, locales/en/common.json}`
-- `frontend/src/api/client.ts`, `frontend/src/components/*`, `frontend/src/pages/*`
-- `docker-compose.yml`, `README.md`
+- `frontend/package.json`, `frontend/vite.config.ts`, `frontend/Dockerfile`, `frontend/nginx.conf.template`, `frontend/.env.example`
+- `frontend/src/i18n/{index.ts, locales/es/common.json, locales/en/common.json}`, `frontend/src/utils/format.ts`
+- `frontend/src/api/{types.ts, client.ts}`, `frontend/src/lib/{firebase.ts, supabase.ts}`, `frontend/src/hooks/useGroupRealtime.ts`, `frontend/src/contexts/AppContext.tsx`
+- `frontend/src/components/{AppShell.tsx, LanguageSwitcher.tsx, KnowledgeLevelSelector.tsx, StarRating.tsx, UserAvatar.tsx, ImageUploadField.tsx, CoffeeFormModal.tsx, BrewFormModal.tsx, GuidedTastingPanel.tsx}`
+- `frontend/src/pages/{LoginPage.tsx, CoffeesPage.tsx, CoffeeDetailPage.tsx, BrewsPage.tsx, BrewDetailPage.tsx, SummaryPage.tsx, ProfilePage.tsx}`
+- `frontend/src/test/setup.ts`, `frontend/src/i18n/__tests__/i18n.test.tsx`, `frontend/src/api/__tests__/client.test.ts`, `frontend/src/components/__tests__/{GuidedTastingPanel.test.tsx, BrewAndCoffeeFlows.test.tsx}`
+- `src/config/settings.py`, `src/coffee/tests/test_deployment_config.py`, `docker-compose.yml`, `.env.example`, `.gitignore`, `.dockerignore`, `Taskfile.yml`, `README.md`
 
 ### Verification / Exit Criteria
 - App launches in Spanish (`es`) by default with zero untranslated keys.

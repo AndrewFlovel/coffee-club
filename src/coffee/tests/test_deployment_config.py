@@ -62,6 +62,27 @@ def test_production_settings_proxy_and_whitenoise_storage():
     assert whitenoise_idx == security_idx + 1
 
 
+@override_settings(CORS_ALLOWED_ORIGINS=["http://localhost:5173"])
+def test_cors_allows_accept_language_and_authorization_preflight(client):
+    assert "accept-language" in prod_settings.CORS_ALLOW_HEADERS
+
+    preflight = client.options(
+        "/api/v1/coffees",
+        HTTP_ORIGIN="http://localhost:5173",
+        HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
+        HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization, accept-language",
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+    allowed_headers = {
+        header.strip().lower()
+        for header in (preflight.headers.get("Access-Control-Allow-Headers") or "").split(",")
+        if header.strip()
+    }
+    assert "authorization" in allowed_headers
+    assert "accept-language" in allowed_headers
+
+
 @pytest.mark.django_db
 @override_settings(
     SECURE_SSL_REDIRECT=True,

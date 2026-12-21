@@ -1,0 +1,332 @@
+import { Loader2, Scale, X } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { apiClient } from "../api/client";
+import type { BrewRoundOut, CoffeeOut, GrindSize } from "../api/types";
+import { useApp } from "../contexts/AppContext";
+import { computeDoseYieldRatioPreview, todayIsoDate } from "../utils/format";
+import { ImageUploadField } from "./ImageUploadField";
+
+interface BrewFormModalProps {
+  open: boolean;
+  coffees: CoffeeOut[];
+  defaultCoffeeId?: string;
+  initialBrew?: BrewRoundOut | null;
+  onClose: () => void;
+  onSaved: (brew: BrewRoundOut) => void;
+}
+
+export function BrewFormModal({
+  open,
+  coffees,
+  defaultCoffeeId,
+  initialBrew = null,
+  onClose,
+  onSaved,
+}: BrewFormModalProps) {
+  const { t } = useTranslation();
+  const { meta, language } = useApp();
+  const isEdit = Boolean(initialBrew);
+
+  const [coffeeId, setCoffeeId] = useState("");
+  const [brewDate, setBrewDate] = useState(todayIsoDate());
+  const [methodName, setMethodName] = useState("");
+  const [grindSize, setGrindSize] = useState<GrindSize>("medium_fine");
+  const [doseGrams, setDoseGrams] = useState("15");
+  const [yieldGrams, setYieldGrams] = useState("240");
+  const [brewImagePath, setBrewImagePath] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const quickMethods = useMemo(
+    () =>
+      language === "en"
+        ? ["Hario V60", "Espresso", "AeroPress", "Chemex", "Kalita Wave", "French Press"]
+        : ["Hario V60", "Espresso", "AeroPress", "Chemex", "Kalita Wave", "Prensa Francesa"],
+    [language],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (initialBrew) {
+      setCoffeeId(initialBrew.coffee_id);
+      setBrewDate(initialBrew.brew_date);
+      setMethodName(initialBrew.method_name);
+      setGrindSize(initialBrew.grind_size);
+      setDoseGrams(String(initialBrew.dose_grams));
+      setYieldGrams(String(initialBrew.yield_grams));
+      setBrewImagePath(initialBrew.brew_image_path);
+    } else {
+      const firstActive = coffees.find((c) => c.is_active) ?? coffees[0];
+      setCoffeeId(defaultCoffeeId ?? firstActive?.id ?? "");
+      setBrewDate(todayIsoDate());
+      setMethodName("");
+      setGrindSize("medium_fine");
+      setDoseGrams("15");
+      setYieldGrams("240");
+      setBrewImagePath(null);
+    }
+  }, [open, initialBrew, defaultCoffeeId, coffees]);
+
+  if (!open) return null;
+
+  const ratioPreview = computeDoseYieldRatioPreview(doseGrams, yieldGrams);
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      const payload = {
+        coffee_id: coffeeId,
+        brew_date: brewDate,
+        method_name: methodName.trim(),
+        grind_size: grindSize,
+        dose_grams: Number(doseGrams),
+        yield_grams: Number(yieldGrams),
+        brew_image_path: brewImagePath,
+      };
+      const saved = initialBrew
+        ? await apiClient.updateBrew(initialBrew.id, payload)
+        : await apiClient.createBrew(payload);
+      onSaved(saved);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="brew-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-espresso/45 p-4 backdrop-blur-xs"
+    >
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-stone-border bg-white p-6 shadow-2xl">
+        <div className="mb-5 flex items-center justify-between">
+          <h2 id="brew-modal-title" className="font-display text-xl font-bold text-espresso">
+            {isEdit ? t("brews.editBrew") : t("brews.newBrew")}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("app.close")}
+            className="cursor-pointer rounded-xl p-1.5 text-hazelnut hover:bg-oat hover:text-espresso"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            void handleSubmit(e);
+          }}
+          className="space-y-4"
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="brew-coffee"
+                className="mb-1 block text-sm font-semibold text-espresso"
+              >
+                {t("brews.coffee")}
+              </label>
+              <select
+                id="brew-coffee"
+                required
+                value={coffeeId}
+                onChange={(e) => setCoffeeId(e.target.value)}
+                className="w-full rounded-xl border border-stone-border bg-parchment/40 px-3.5 py-2.5 text-sm text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
+              >
+                <option value="" disabled>
+                  {t("brews.form.selectCoffee")}
+                </option>
+                {coffees.map((coffee) => (
+                  <option key={coffee.id} value={coffee.id}>
+                    {coffee.origin} — {coffee.roaster}
+                    {!coffee.is_active ? ` (${t("coffees.statusArchived")})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="brew-date"
+                className="mb-1 block text-sm font-semibold text-espresso"
+              >
+                {t("brews.brewDate")}
+              </label>
+              <input
+                id="brew-date"
+                type="date"
+                required
+                value={brewDate}
+                onChange={(e) => setBrewDate(e.target.value)}
+                className="w-full rounded-xl border border-stone-border bg-parchment/40 px-3.5 py-2.5 text-sm text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="brew-grind"
+                className="mb-1 block text-sm font-semibold text-espresso"
+              >
+                {t("brews.grindSize")}
+              </label>
+              <select
+                id="brew-grind"
+                value={grindSize}
+                onChange={(e) => setGrindSize(e.target.value as GrindSize)}
+                className="w-full rounded-xl border border-stone-border bg-parchment/40 px-3.5 py-2.5 text-sm text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
+              >
+                {meta.grind_sizes.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="brew-method"
+              className="mb-1 block text-sm font-semibold text-espresso"
+            >
+              {t("brews.method")}
+            </label>
+            <input
+              id="brew-method"
+              type="text"
+              required
+              maxLength={100}
+              value={methodName}
+              onChange={(e) => setMethodName(e.target.value)}
+              placeholder={t("brews.form.methodPlaceholder")}
+              className="w-full rounded-xl border border-stone-border bg-parchment/40 px-3.5 py-2.5 text-sm text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {quickMethods.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setMethodName(preset)}
+                  className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                    methodName === preset
+                      ? "border-terracotta bg-terracotta/12 text-terracotta-dark"
+                      : "border-stone-border bg-parchment text-hazelnut hover:text-espresso"
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor="brew-dose"
+                className="mb-1 block text-sm font-semibold text-espresso"
+              >
+                {t("brews.dose")}
+              </label>
+              <input
+                id="brew-dose"
+                type="number"
+                required
+                min="0.1"
+                max="9999.99"
+                step="0.1"
+                value={doseGrams}
+                onChange={(e) => setDoseGrams(e.target.value)}
+                className="w-full rounded-xl border border-stone-border bg-parchment/40 px-3.5 py-2.5 text-sm tabular-nums text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="brew-yield"
+                className="mb-1 block text-sm font-semibold text-espresso"
+              >
+                {t("brews.yield")}
+              </label>
+              <input
+                id="brew-yield"
+                type="number"
+                required
+                min="0.1"
+                max="9999.99"
+                step="0.1"
+                value={yieldGrams}
+                onChange={(e) => setYieldGrams(e.target.value)}
+                className="w-full rounded-xl border border-stone-border bg-parchment/40 px-3.5 py-2.5 text-sm tabular-nums text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="col-span-2 flex flex-col justify-end sm:col-span-1">
+              <div className="flex items-center justify-between rounded-xl border border-crema/35 bg-crema-soft px-3.5 py-2.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-roast">
+                  <Scale className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" />
+                  {t("brews.ratioPreview")}
+                </span>
+                <span
+                  data-testid="live-ratio-preview"
+                  className="text-sm font-extrabold tabular-nums text-espresso"
+                >
+                  {ratioPreview ?? "—"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <ImageUploadField
+            bucket="brew-logs"
+            label={t("brews.brewPhoto")}
+            value={brewImagePath}
+            onChange={setBrewImagePath}
+            disabled={saving}
+          />
+
+          {error && (
+            <p
+              role="alert"
+              className="rounded-xl border border-berry/25 bg-berry-soft px-3.5 py-2.5 text-xs font-semibold text-berry"
+            >
+              {error}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="cursor-pointer rounded-xl border border-stone-border bg-white px-4 py-2.5 text-sm font-semibold text-hazelnut hover:bg-oat hover:text-espresso"
+            >
+              {t("app.cancel")}
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !coffeeId}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-terracotta-dark disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+              {saving
+                ? t("app.saving")
+                : isEdit
+                  ? t("brews.form.updateSubmit")
+                  : t("brews.form.createSubmit")}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

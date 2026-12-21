@@ -1,6 +1,6 @@
 # Specialty Coffee Group Tracker
 
-Backend REST API for tracking a group's specialty coffee beans, brewing rounds ("Method of the Day"), and cup tastings. Built with **Python 3.12+**, **Django 5.1+**, **Django Ninja**, and **`uv`**, and architected for **Supabase** (PostgreSQL, Storage, Realtime), **Firebase Authentication**, **Docker**, and **GCP Cloud Run**.
+Full-stack application for tracking a group's specialty coffee beans, brewing rounds ("Method of the Day"), and Google ADK-guided cup tastings. Built with a **Python 3.12+ / Django 5.1+ / Django Ninja** REST API (`uv`, `google-adk`) and a **React 19 + TypeScript + Vite + Tailwind CSS v4** Web SPA (`frontend/`, Spanish `es` primary with dynamic English `en` switching), architected for **Supabase** (PostgreSQL, Storage, Realtime), **Firebase Authentication**, **Docker**, and **GCP Cloud Run**.
 
 - **Technical Specification:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md)
 - **Implementation Plan:** [PLAN.md](./PLAN.md)
@@ -13,7 +13,8 @@ Backend REST API for tracking a group's specialty coffee beans, brewing rounds (
 - **Web & API:** Django 5.1+ (`5.2`), Django Ninja (`/api/v1/` with OpenAPI 3.1 docs), `django-cors-headers`
 - **Configuration & Serving:** `django-environ`, WhiteNoise, Gunicorn
 - **Database & Cloud Integrations:** `psycopg[binary]` (PostgreSQL / Supabase), `supabase-py`, Firebase Admin SDK (`firebase-admin`), Google ADK (`google-adk`)
-- **Testing & Linting:** `pytest`, `pytest-django`, `ruff`
+- **Frontend SPA (`frontend/`):** React 19, TypeScript, Vite, Tailwind CSS v4, `i18next` (`es` default / `en` switcher), Firebase Web SDK, `@supabase/supabase-js`, Lucide Icons
+- **Testing & Linting:** `pytest`, `pytest-django`, `ruff` (backend); `vitest`, Testing Library, `eslint`, `tsc` (frontend)
 
 ---
 
@@ -33,6 +34,20 @@ coffee-club/
 ├── specialty_coffee_group_tracker_technical_specification.md
 ├── Taskfile.yml
 ├── uv.lock
+├── frontend/
+│   ├── Dockerfile
+│   ├── nginx.conf.template
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── api/               # Typed /api/v1 client & schema interfaces
+│       ├── components/        # AppShell, LanguageSwitcher, ADK GuidedTastingPanel, modals
+│       ├── contexts/          # Auth, UserProfile, /meta, language & Realtime state
+│       ├── hooks/             # group_id-scoped Supabase Realtime subscription hook
+│       ├── i18n/              # i18next setup + es/en translation catalogs
+│       ├── lib/               # Firebase Web Auth & Supabase Storage/Realtime helpers
+│       ├── pages/             # Login, Coffees, CoffeeDetail, Brews, BrewDetail, Summary, Profile
+│       └── utils/             # Intl date/number formatting & live dose:yield preview
 ├── sql/
 │   └── supabase_realtime_rls.sql
 └── src/
@@ -144,6 +159,37 @@ When `DATABASE_URL` is unset or empty, [`src/config/settings.py`](./src/config/s
 | `GOOGLE_GENAI_USE_VERTEXAI` | Set `True` on GCP Cloud Run to authenticate Google ADK via Vertex AI ADC instead of `GEMINI_API_KEY` (default: `False`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI mode (defaults to `FIREBASE_PROJECT_ID`) |
 | `GOOGLE_CLOUD_LOCATION` | GCP region for Vertex AI mode (default: `us-central1`) |
+| `VITE_API_BASE_URL` | Frontend base URL for Django API (`http://localhost:8080` locally, or empty when using Vite/Nginx proxy) |
+| `VITE_SUPABASE_URL` | Supabase project URL used by the SPA for public Storage image URLs and Realtime WebSockets |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anon/public key used to open Realtime channels authenticated with Firebase ID tokens |
+| `VITE_FIREBASE_API_KEY` | Firebase Web API key for Google & Email/Password sign-in |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Firebase Auth domain (`<project-id>.firebaseapp.com`) |
+| `VITE_FIREBASE_PROJECT_ID` | Firebase project ID for the Web SDK |
+| `VITE_FIREBASE_APP_ID` | Firebase Web App ID |
+
+---
+
+## Web Frontend SPA (`frontend/`)
+
+The Web SPA launches in **Spanish (`es`) by default** and supports instant switching to **English (`en`)** via the header/login `ES | EN` toggle or Profile settings (`UserProfile.preferred_language`). Switching languages updates all UI copy (`i18next`), `Intl` date/number formatting, `Accept-Language` request headers, localized backend `GrindSize` and `knowledge_levels` (`0–5`) labels from `GET /api/v1/meta`, and active Google ADK guided cup-tasting questions.
+
+### Local Frontend Development
+
+```bash
+cd frontend
+cp .env.example .env   # or define VITE_* variables in the root .env
+npm install
+
+# Start Vite dev server at http://localhost:5173
+npm run dev
+
+# Lint, run Vitest unit/component tests, and build production bundle
+npm run lint
+npm test
+npm run build
+```
+
+Make sure `http://localhost:5173` (and `http://localhost:3000` if testing the production Nginx container) is included in `CORS_ALLOWED_ORIGINS` in your backend `.env`.
 
 ---
 
@@ -465,32 +511,19 @@ Uploads always flow through Django's `POST /api/v1/uploads/signed-url` using `SU
 
 - **Allowed MIME types:** `image/jpeg`, `image/png`, `image/webp`
 - **File size limit:** `5 MB` (recommended)
-- **Public vs. Private buckets:**
-  - **Public buckets (`public = true`):** Simpler client image rendering via public object URLs; best if bag/brew photos are non-sensitive within the club.
-  - **Private buckets (`public = false`):** Require authenticated reads via Supabase signed download URLs or a `SELECT` policy on `storage.objects`.
+- **Public buckets (`public = true`):** The Web SPA renders stored `{bucket}/{object_path}` values directly via `${VITE_SUPABASE_URL}/storage/v1/object/public/{bucket}/{object_path}` while keeping direct client uploads disabled (`INSERT`/`UPDATE`/`DELETE` remain restricted to Django's `POST /api/v1/uploads/signed-url` using `service_role`).
 
-**Idempotent SQL provisioning:**
+**Idempotent SQL provisioning (public read, server-signed write):**
 
 ```sql
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
-    ('coffee-bags', 'coffee-bags', false, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
-    ('brew-logs',   'brew-logs',   false, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp'])
+    ('coffee-bags', 'coffee-bags', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
+    ('brew-logs',   'brew-logs',   true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp'])
 ON CONFLICT (id) DO UPDATE SET
+    public = EXCLUDED.public,
     file_size_limit = EXCLUDED.file_size_limit,
     allowed_mime_types = EXCLUDED.allowed_mime_types;
-
--- Optional: for private buckets, allow authenticated group members to read objects.
--- No INSERT/UPDATE/DELETE policies are added; Django signs uploads via service_role.
-DROP POLICY IF EXISTS "authenticated_read_coffee_images" ON storage.objects;
-CREATE POLICY "authenticated_read_coffee_images"
-    ON storage.objects
-    FOR SELECT
-    TO authenticated
-    USING (
-        bucket_id IN ('coffee-bags', 'brew-logs')
-        AND (SELECT private.coffee_current_user_group_id()) IS NOT NULL
-    );
 ```
 
 ### 4. Client Realtime Subscription Example (`group_id` Filtering)
@@ -592,4 +625,5 @@ Development follows vertical slices tracked in [PLAN.md](./PLAN.md):
 - **Phase 7 (Complete):** Group consumption analytics (`/api/v1/summary`)
 - **Phase 8 (Prepared — deferred until Supabase/Firebase cloud setup):** Supabase Realtime publication, Firebase Third-Party Auth, RLS policies & Storage setup
 - **Phase 9 (Complete — cloud deploy deferred until Supabase/Firebase setup):** Multi-stage Dockerfile, `docker-compose.yml`, Supavisor/WhiteNoise/proxy hardening, GCP Cloud Run docs & MVP QA
-- **Phase 10:** Web Frontend SPA (`es` primary / `en` switcher)
+- **Phase 10 (Complete):** Google ADK Guided Cup Tasting Agent (`UserProfile.knowledge_level` `0–5`, `/api/v1/brews/{brew_id}/tastings/agent/*`)
+- **Phase 11 (Complete):** Web Frontend SPA (`frontend/`, React + TypeScript + Vite + Tailwind CSS v4 + `i18next`, `es` primary / `en` switchable)

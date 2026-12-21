@@ -35,3 +35,7 @@ Thumbs.db
 Taskfile.yml
 docker-compose*.yml
 Dockerfile
+
+# Frontend SPA (packaged in its own frontend/Dockerfile)
+frontend/
+node_modules/

@@ -1,0 +1,305 @@
+import i18n, { normalizeLanguage } from "../i18n";
+import { getCurrentIdToken } from "../lib/firebase";
+import type {
+  ApiMetaOut,
+  BrewRoundDetailOut,
+  BrewRoundIn,
+  BrewRoundOut,
+  BrewRoundPatchIn,
+  CoffeeDetailFilterParams,
+  CoffeeDetailOut,
+  CoffeeIn,
+  CoffeeOut,
+  CoffeePatchIn,
+  CupTastingOut,
+  CupTastingUpsertIn,
+  GroupSummaryOut,
+  Language,
+  SignedUploadIn,
+  SignedUploadOut,
+  TastingAgentQuestionsOut,
+  TastingAgentSubmitIn,
+  UserProfileOut,
+  UserProfileUpdateIn,
+} from "./types";
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly rawDetail: unknown;
+
+  constructor(status: number, message: string, rawDetail?: unknown) {
+    super(message);
+    this.name = "ApiClientError";
+    this.status = status;
+    this.rawDetail = rawDetail;
+  }
+}
+
+export interface ApiClientOptions {
+  baseUrl?: string;
+  getLanguage?: () => Language;
+  getIdToken?: () => Promise<string | null>;
+  fetchImpl?: typeof fetch;
+}
+
+function buildQueryString(
+  params?: Record<string, string | number | boolean | null | undefined>,
+): string {
+  if (!params) return "";
+  const searchParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    searchParams.set(key, String(value));
+  }
+  const serialized = searchParams.toString();
+  return serialized ? `?${serialized}` : "";
+}
+
+function extractErrorMessage(payload: unknown, fallbackStatus: number): string {
+  if (typeof payload === "object" && payload !== null && "detail" in payload) {
+    const detail = (payload as { detail: unknown }).detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail.trim();
+    }
+    if (Array.isArray(detail) && detail.length > 0) {
+      const parts = detail
+        .map((item) => {
+          if (typeof item === "string") return item;
+          if (typeof item === "object" && item !== null && "msg" in item) {
+            const loc = Array.isArray((item as { loc?: unknown }).loc)
+              ? ((item as { loc: unknown[] }).loc.slice(-1)[0] ?? "")
+              : "";
+            const msg = String((item as { msg: unknown }).msg);
+            return loc ? `${String(loc)}: ${msg}` : msg;
+          }
+          return null;
+        })
+        .filter((part): part is string => Boolean(part));
+      if (parts.length > 0) {
+        return parts.join("; ");
+      }
+    }
+  }
+  return `HTTP ${fallbackStatus}`;
+}
+
+export function createApiClient(options: ApiClientOptions = {}) {
+  const resolveBaseUrl = () => {
+    const raw = options.baseUrl ?? import.meta.env.VITE_API_BASE_URL ?? "";
+    return raw.trim().replace(/\/+$/, "");
+  };
+  const resolveLanguage = options.getLanguage ?? (() => normalizeLanguage(i18n.language));
+  const resolveToken = options.getIdToken ?? (() => getCurrentIdToken(false));
+  const fetchFn = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+
+  async function request<T>(
+    path: string,
+    init: {
+      method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+      query?: Record<string, string | number | boolean | null | undefined>;
+      body?: unknown;
+      authRequired?: boolean;
+      languageOverride?: Language;
+    } = {},
+  ): Promise<T> {
+    const method = init.method ?? "GET";
+    const activeLanguage = init.languageOverride ?? resolveLanguage();
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "Accept-Language": activeLanguage,
+    };
+
+    const token = await resolveToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    } else if (init.authRequired !== false) {
+      // Still allow backend to return localized 401 if called without token.
+    }
+
+    let serializedBody: string | undefined;
+    if (init.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      serializedBody = JSON.stringify(init.body);
+    }
+
+    const url = `${resolveBaseUrl()}/api/v1${path}${buildQueryString(init.query)}`;
+    const response = await fetchFn(url, {
+      method,
+      headers,
+      body: serializedBody,
+    });
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { detail: text };
+      }
+    }
+
+    if (!response.ok) {
+      throw new ApiClientError(
+        response.status,
+        extractErrorMessage(parsed, response.status),
+        parsed,
+      );
+    }
+
+    return parsed as T;
+  }
+
+  return {
+    getMeta(languageOverride?: Language): Promise<ApiMetaOut> {
+      return request<ApiMetaOut>("/meta", {
+        authRequired: false,
+        languageOverride,
+      });
+    },
+
+    getMe(): Promise<UserProfileOut> {
+      return request<UserProfileOut>("/me");
+    },
+
+    updateMe(payload: UserProfileUpdateIn): Promise<UserProfileOut> {
+      const cleaned: UserProfileUpdateIn = {};
+      if (payload.display_name !== undefined) {
+        cleaned.display_name = payload.display_name;
+      }
+      if ("avatar_url" in payload) {
+        cleaned.avatar_url = payload.avatar_url ?? null;
+      }
+      if (payload.preferred_language !== undefined) {
+        cleaned.preferred_language = payload.preferred_language;
+      }
+      if (payload.knowledge_level !== undefined) {
+        cleaned.knowledge_level = payload.knowledge_level;
+      }
+      return request<UserProfileOut>("/me", {
+        method: "PATCH",
+        body: cleaned,
+        languageOverride: payload.preferred_language,
+      });
+    },
+
+    createSignedUploadUrl(payload: SignedUploadIn): Promise<SignedUploadOut> {
+      return request<SignedUploadOut>("/uploads/signed-url", {
+        method: "POST",
+        body: payload,
+      });
+    },
+
+    listCoffees(params?: { is_active?: boolean }): Promise<CoffeeOut[]> {
+      return request<CoffeeOut[]>("/coffees", { query: params });
+    },
+
+    createCoffee(payload: CoffeeIn): Promise<CoffeeOut> {
+      return request<CoffeeOut>("/coffees", {
+        method: "POST",
+        body: payload,
+      });
+    },
+
+    getCoffeeDetail(
+      coffeeId: string,
+      filters?: CoffeeDetailFilterParams,
+    ): Promise<CoffeeDetailOut> {
+      return request<CoffeeDetailOut>(`/coffees/${encodeURIComponent(coffeeId)}`, {
+        query: filters
+          ? {
+              search: filters.search,
+              method_name: filters.method_name,
+              grind_size: filters.grind_size,
+              from_date: filters.from_date,
+              to_date: filters.to_date,
+            }
+          : undefined,
+      });
+    },
+
+    updateCoffee(coffeeId: string, payload: CoffeePatchIn): Promise<CoffeeOut> {
+      return request<CoffeeOut>(`/coffees/${encodeURIComponent(coffeeId)}`, {
+        method: "PATCH",
+        body: payload,
+      });
+    },
+
+    deleteCoffee(coffeeId: string): Promise<void> {
+      return request<void>(`/coffees/${encodeURIComponent(coffeeId)}`, {
+        method: "DELETE",
+      });
+    },
+
+    listBrews(params?: { coffee_id?: string; brew_date?: string }): Promise<BrewRoundOut[]> {
+      return request<BrewRoundOut[]>("/brews", { query: params });
+    },
+
+    createBrew(payload: BrewRoundIn): Promise<BrewRoundOut> {
+      return request<BrewRoundOut>("/brews", {
+        method: "POST",
+        body: payload,
+      });
+    },
+
+    getBrewDetail(brewId: string): Promise<BrewRoundDetailOut> {
+      return request<BrewRoundDetailOut>(`/brews/${encodeURIComponent(brewId)}`);
+    },
+
+    updateBrew(brewId: string, payload: BrewRoundPatchIn): Promise<BrewRoundOut> {
+      return request<BrewRoundOut>(`/brews/${encodeURIComponent(brewId)}`, {
+        method: "PATCH",
+        body: payload,
+      });
+    },
+
+    deleteBrew(brewId: string): Promise<void> {
+      return request<void>(`/brews/${encodeURIComponent(brewId)}`, {
+        method: "DELETE",
+      });
+    },
+
+    upsertMyTasting(brewId: string, payload: CupTastingUpsertIn): Promise<CupTastingOut> {
+      return request<CupTastingOut>(`/brews/${encodeURIComponent(brewId)}/tastings/me`, {
+        method: "PUT",
+        body: payload,
+      });
+    },
+
+    deleteMyTasting(brewId: string): Promise<void> {
+      return request<void>(`/brews/${encodeURIComponent(brewId)}/tastings/me`, {
+        method: "DELETE",
+      });
+    },
+
+    getGuidedTastingQuestions(
+      brewId: string,
+      languageOverride?: Language,
+    ): Promise<TastingAgentQuestionsOut> {
+      return request<TastingAgentQuestionsOut>(
+        `/brews/${encodeURIComponent(brewId)}/tastings/agent/questions`,
+        { languageOverride },
+      );
+    },
+
+    submitGuidedTasting(brewId: string, payload: TastingAgentSubmitIn): Promise<CupTastingOut> {
+      return request<CupTastingOut>(
+        `/brews/${encodeURIComponent(brewId)}/tastings/agent/submit`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      );
+    },
+
+    getGroupSummary(params?: { from_date?: string; to_date?: string }): Promise<GroupSummaryOut> {
+      return request<GroupSummaryOut>("/summary", { query: params });
+    },
+  };
+}
+
+export const apiClient = createApiClient();

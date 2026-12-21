@@ -189,9 +189,9 @@ tasks:
       - docker compose exec web python src/manage.py migrate --noinput
 
   docker:prod:up:
-    desc: Start local PostgreSQL and the unmodified production Gunicorn image (port 8081)
+    desc: Start local PostgreSQL, production Gunicorn image (:8081), and production Nginx SPA (:3000)
     cmds:
-      - docker compose --profile prod up --build {{.CLI_ARGS}} web-prod
+      - docker compose --profile prod up --build {{.CLI_ARGS}}
 
   docker:prod:migrate:
     desc: Run Django migrations inside the production Gunicorn container
@@ -202,3 +202,34 @@ tasks:
     desc: Stop docker compose services including the prod profile
     cmds:
       - docker compose --profile prod down {{.CLI_ARGS}}
+
+  # --- Frontend SPA (React + TypeScript + Vite) ---
+  frontend:install:
+    desc: Install frontend dependencies in frontend/
+    dir: frontend
+    cmds:
+      - npm install
+
+  frontend:dev:
+    desc: Start Vite development server on port 5173
+    dir: frontend
+    cmds:
+      - npm run dev
+
+  frontend:build:
+    desc: Typecheck and build production frontend bundle
+    dir: frontend
+    cmds:
+      - npm run build
+
+  frontend:lint:
+    desc: Run ESLint on frontend TypeScript/React sources
+    dir: frontend
+    cmds:
+      - npm run lint
+
+  frontend:test:
+    desc: Run frontend Vitest unit and component test suite
+    dir: frontend
+    cmds:
+      - npm test

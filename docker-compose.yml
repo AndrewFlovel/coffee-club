@@ -26,6 +26,7 @@ services:
     environment:
       DJANGO_DEBUG: ${DOCKER_DJANGO_DEBUG:-True}
       DJANGO_ALLOWED_HOSTS: ${DOCKER_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,web,.run.app}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}
       DJANGO_SECURE_SSL_REDIRECT: "False"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://coffee:coffee@db:5432/coffee_club}
     volumes:
@@ -36,6 +37,28 @@ services:
       db:
         condition: service_healthy
     command: ["sh", "-c", "python src/manage.py migrate --noinput && exec python src/manage.py runserver 0.0.0.0:8080"]
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    image: coffee-club-frontend-dev:local
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    env_file:
+      - path: .env
+        required: false
+      - path: ./frontend/.env
+        required: false
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+      VITE_DEV_API_PROXY_TARGET: http://web:8080
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      - web
     restart: unless-stopped
 
   web-prod:
@@ -50,6 +73,7 @@ services:
     environment:
       DJANGO_DEBUG: "False"
       DJANGO_ALLOWED_HOSTS: ${DOCKER_ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,web-prod,.run.app}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}
       DJANGO_SECURE_SSL_REDIRECT: "False"
       DJANGO_SESSION_COOKIE_SECURE: "False"
       DJANGO_CSRF_COOKIE_SECURE: "False"
@@ -58,5 +82,27 @@ services:
       db:
         condition: service_healthy
 
+  frontend-prod:
+    profiles: ["prod"]
+    build:
+      context: ./frontend
+      target: runtime
+      args:
+        VITE_API_BASE_URL: ${PROD_VITE_API_BASE_URL:-http://localhost:8081}
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+    image: coffee-club-frontend:local
+    ports:
+      - "${FRONTEND_PROD_PORT:-3000}:8080"
+    environment:
+      PORT: "8080"
+    depends_on:
+      - web-prod
+
 volumes:
   postgres_data:
+  frontend_node_modules:
