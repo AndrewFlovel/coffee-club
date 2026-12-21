@@ -181,6 +181,7 @@ def test_first_authenticated_request_provisions_profile_with_claims(
     assert payload["display_name"] == "Andres Flores"
     assert payload["avatar_url"] == "https://lh3.googleusercontent.com/a/example-avatar"
     assert payload["preferred_language"] == "es"
+    assert payload["knowledge_level"] == 0
     assert payload["default_group"] == {
         "id": str(default_group.id),
         "name": DEFAULT_GROUP_NAME,
@@ -335,6 +336,13 @@ def test_patch_me_updates_fields_independently_and_allows_clearing_avatar(client
         {"preferred_language": "fr"},
         {"preferred_language": ""},
         {"preferred_language": None},
+        {"knowledge_level": -1},
+        {"knowledge_level": 6},
+        {"knowledge_level": None},
+        {"knowledge_level": True},
+        {"knowledge_level": False},
+        {"knowledge_level": 2.5},
+        {"knowledge_level": "expert"},
         {"avatar_url": "not-a-url"},
         {"avatar_url": "javascript:alert(1)"},
         {"avatar_url": f"https://example.com/{'a' * 190}"},
@@ -376,6 +384,23 @@ def test_patch_me_updates_preferred_language_es_and_en(client, alice_headers):
     )
     assert to_es.status_code == 200
     assert to_es.json()["preferred_language"] == "es"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", [0, 1, 2, 3, 4, 5])
+def test_patch_me_updates_knowledge_level_0_to_5(client, alice_headers, level):
+    res = client.patch(
+        "/api/v1/me",
+        data={"knowledge_level": level},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["knowledge_level"] == level
+
+    persisted = client.get("/api/v1/me", **alice_headers)
+    assert persisted.status_code == 200
+    assert persisted.json()["knowledge_level"] == level
 
 
 def test_get_firebase_app_initializes_from_inline_json_path_or_adc(settings):
@@ -423,6 +448,9 @@ def test_get_firebase_app_initializes_from_inline_json_path_or_adc(settings):
 def test_admin_registers_group_and_user_profile():
     assert Group in admin.site._registry
     assert UserProfile in admin.site._registry
+    profile_admin = admin.site._registry[UserProfile]
+    assert "knowledge_level" in profile_admin.list_display
+    assert "knowledge_level" in profile_admin.list_filter
 
 
 def test_openapi_schema_exposes_me_endpoints_with_bearer_auth(client):

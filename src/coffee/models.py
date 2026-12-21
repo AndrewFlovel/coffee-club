@@ -79,6 +79,10 @@ class UserProfile(models.Model):
         choices=Language.choices,
         default=Language.ES,
     )
+    knowledge_level = models.PositiveSmallIntegerField(
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(5)],
+    )
     default_group = models.ForeignKey(
         Group,
         on_delete=models.PROTECT,
@@ -91,6 +95,12 @@ class UserProfile(models.Model):
         ordering = ["display_name", "email"]
         verbose_name = bilingual_lazy("Perfil de usuario", "User Profile")
         verbose_name_plural = bilingual_lazy("Perfiles de usuario", "User Profiles")
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(knowledge_level__gte=0) & models.Q(knowledge_level__lte=5),
+                name="valid_userprofile_knowledge_level_range",
+            )
+        ]
 
     def __str__(self) -> str:
         return f"{self.display_name} ({self.email})"

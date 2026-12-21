@@ -12,7 +12,7 @@ Backend REST API for tracking a group's specialty coffee beans, brewing rounds (
 - **Language & Tooling:** Python 3.12 (`.python-version`), `uv`
 - **Web & API:** Django 5.1+ (`5.2`), Django Ninja (`/api/v1/` with OpenAPI 3.1 docs), `django-cors-headers`
 - **Configuration & Serving:** `django-environ`, WhiteNoise, Gunicorn
-- **Database & Cloud Integrations:** `psycopg[binary]` (PostgreSQL / Supabase), `supabase-py`, Firebase Admin SDK (`firebase-admin`)
+- **Database & Cloud Integrations:** `psycopg[binary]` (PostgreSQL / Supabase), `supabase-py`, Firebase Admin SDK (`firebase-admin`), Google ADK (`google-adk`)
 - **Testing & Linting:** `pytest`, `pytest-django`, `ruff`
 
 ---
@@ -65,10 +65,12 @@ coffee-club/
         │   ├── 0003_coffeeoftheweek.py
         │   ├── 0004_i18n_and_brewround.py
         │   ├── 0005_spanish_default_group_name.py
-        │   └── 0006_cuptasting.py
+        │   ├── 0006_cuptasting.py
+        │   └── 0007_userprofile_knowledge_level.py
         ├── services/
         │   ├── __init__.py
-        │   └── storage.py
+        │   ├── storage.py
+        │   └── tasting_agent.py
         └── tests/
             ├── conftest.py
             ├── test_auth_and_profile.py
@@ -79,6 +81,7 @@ coffee-club/
             ├── test_models.py
             ├── test_summary.py
             ├── test_supabase_realtime_rls.py
+            ├── test_tasting_agent.py
             ├── test_tastings.py
             └── test_uploads.py
 ```
@@ -136,6 +139,11 @@ When `DATABASE_URL` is unset or empty, [`src/config/settings.py`](./src/config/s
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key for server-side Storage operations |
 | `FIREBASE_PROJECT_ID` | Firebase project ID for ID token verification |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path or raw JSON for Firebase/GCP service account credentials (only needed outside GCP; Cloud Run uses ADC) |
+| `GEMINI_API_KEY` | Optional Gemini Developer API key for the Google ADK guided cup-tasting agent (falls back to localized `es`/`en` deterministic templates when unset or offline) |
+| `ADK_MODEL` | Gemini model ID used by Google ADK agents (default: `gemini-2.5-flash`) |
+| `GOOGLE_GENAI_USE_VERTEXAI` | Set `True` on GCP Cloud Run to authenticate Google ADK via Vertex AI ADC instead of `GEMINI_API_KEY` (default: `False`) |
+| `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI mode (defaults to `FIREBASE_PROJECT_ID`) |
+| `GOOGLE_CLOUD_LOCATION` | GCP region for Vertex AI mode (default: `us-central1`) |
 
 ---
 
@@ -162,6 +170,8 @@ All `/api/v1/*` endpoints except `/api/v1/meta`, `/api/v1/docs`, and `/api/v1/op
 | `GET` / `POST` | `/api/v1/brews` | Firebase Bearer | List brewing rounds (optional `?coffee_id=&brew_date=`) or log a new round with auto-ratio |
 | `GET` / `PATCH` / `DELETE` | `/api/v1/brews/{brew_id}` | Firebase Bearer | Brew detail with tastings & live aggregates; owner-only `PATCH`/`DELETE` |
 | `PUT` / `DELETE` | `/api/v1/brews/{brew_id}/tastings/me` | Firebase Bearer | Idempotent upsert or delete of current user's tasting for a brew round |
+| `GET` | `/api/v1/brews/{brew_id}/tastings/agent/questions` | Firebase Bearer | Google ADK guided tasting: reads `UserProfile.knowledge_level` (`0–5`) and formats 3 adaptive questions (`es`/`en`) |
+| `POST` | `/api/v1/brews/{brew_id}/tastings/agent/submit` | Firebase Bearer | Google ADK guided tasting: formats user answers, validates via `CupTastingUpsertIn`, and upserts `CupTasting` |
 | `GET` | `/api/v1/summary` | Firebase Bearer | Group consumption summary (cups per user, favorite methods, top-rated coffees; optional `?from_date=&to_date=`) |
 | `GET` | `/api/v1/docs` | Unauthenticated | Interactive OpenAPI (Swagger UI) documentation |
 | `GET` | `/api/v1/openapi.json` | Unauthenticated | OpenAPI 3.1 JSON schema |

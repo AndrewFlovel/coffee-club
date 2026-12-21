@@ -12,6 +12,33 @@ LANGUAGE_LABELS = {
     "en": "English",
 }
 
+KNOWLEDGE_LEVEL_LABELS: dict[int, tuple[str, str]] = {
+    0: (
+        "Sin experiencia previa (curioso)",
+        "No prior experience (curious)",
+    ),
+    1: (
+        "Principiante (disfruto el café cotidiano)",
+        "Beginner (everyday coffee drinker)",
+    ),
+    2: (
+        "Aficionado básico (reconozco sabores generales)",
+        "Casual enthusiast (recognizes broad flavors)",
+    ),
+    3: (
+        "Intermedio (familiarizado con métodos y notas)",
+        "Intermediate (familiar with brew methods and notes)",
+    ),
+    4: (
+        "Avanzado (catador frecuente / rueda de sabores SCA)",
+        "Advanced (frequent taster / SCA flavor wheel)",
+    ),
+    5: (
+        "Experto / Q-Grader (análisis sensorial técnico)",
+        "Expert / Q-Grader (technical sensory analysis)",
+    ),
+}
+
 MESSAGES: dict[str, tuple[str, str]] = {
     "invalid_firebase_token": (
         "Token de Firebase inválido o expirado",
@@ -46,6 +73,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "brew_delete_forbidden": (
         "Solo quien registró esta ronda de preparación puede eliminarla",
         "Only the user who logged this brew round can delete it",
+    ),
+    "tasting_agent_validation_failed": (
+        "Los datos formateados por el agente de cata no superaron la validación",
+        "Data formatted by the tasting agent failed validation",
+    ),
+    "tasting_agent_unavailable": (
+        "El agente guiado de cata no está disponible en este momento",
+        "Guided tasting agent is currently unavailable",
     ),
 }
 
@@ -108,3 +143,9 @@ def get_error_message(
     else:
         resolved = None
     return translate(es_text, en_text, lang=resolved)
+
+
+def get_knowledge_level_label(level: int, *, lang: str | None = None) -> str:
+    """Return a localized description for a 0..5 coffee knowledge level."""
+    es_text, en_text = KNOWLEDGE_LEVEL_LABELS[level]
+    return translate(es_text, en_text, lang=lang)

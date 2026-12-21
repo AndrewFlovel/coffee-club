@@ -384,3 +384,27 @@ def test_cup_tasting_unique_and_check_constraints_and_cascade(default_group):
     tasting_id = tasting.id
     brew.delete()
     assert not CupTasting.objects.filter(id=tasting_id).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bad_level", [-1, 6, 42])
+def test_user_profile_knowledge_level_check_constraint_and_validators(default_group, bad_level):
+    with pytest.raises(IntegrityError), transaction.atomic():
+        UserProfile.objects.create(
+            firebase_uid=f"uid-bad-level-{bad_level}",
+            email=f"bad.level.{bad_level}@example.com",
+            display_name="Bad Level",
+            knowledge_level=bad_level,
+            default_group=default_group,
+        )
+
+    invalid_instance = UserProfile(
+        firebase_uid=f"uid-clean-level-{bad_level}",
+        email=f"clean.level.{bad_level}@example.com",
+        display_name="Clean Level",
+        knowledge_level=bad_level,
+        default_group=default_group,
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        invalid_instance.full_clean()
+    assert "knowledge_level" in exc_info.value.message_dict

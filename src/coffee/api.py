@@ -30,6 +30,7 @@ from coffee.i18n import (
     LANGUAGE_LABELS,
     SUPPORTED_LANGUAGES,
     get_error_message,
+    get_knowledge_level_label,
     resolve_request_language,
 )
 from coffee.models import (
@@ -59,17 +60,28 @@ from coffee.schemas import (
     ErrorOut,
     GrindSizeQuery,
     GroupSummaryOut,
+    KnowledgeLevelOptionOut,
     LanguageOptionOut,
     MethodSummaryOut,
     SignedUploadIn,
     SignedUploadOut,
+    TastingAgentQuestionsOut,
+    TastingAgentSubmitIn,
     TopRatedCoffeeOut,
     UserCupSummaryOut,
     UserProfileOut,
     UserProfileUpdateIn,
     UserSummaryOut,
+    resolve_knowledge_tier,
 )
 from coffee.services.storage import StorageServiceError, create_signed_upload_url
+from coffee.services.tasting_agent import (
+    TastingAgentError,
+    TastingAgentValidationError,
+    build_taster_brew_context,
+    format_tasting_submission,
+    generate_tasting_questions,
+)
 
 api = NinjaAPI(
     title="Specialty Coffee Group Tracker API",
@@ -88,6 +100,15 @@ def get_api_meta(request: HttpRequest) -> ApiMetaOut:
             ChoiceOptionOut(value=value, label=str(label)) for value, label in GrindSize.choices
         ]
 
+    knowledge_levels = [
+        KnowledgeLevelOptionOut(
+            level=level,
+            tier=resolve_knowledge_tier(level),
+            label=get_knowledge_level_label(level, lang=active_lang),
+        )
+        for level in range(6)
+    ]
+
     return ApiMetaOut(
         language=Language(active_lang),
         default_language=Language(DEFAULT_LANGUAGE),
@@ -96,6 +117,7 @@ def get_api_meta(request: HttpRequest) -> ApiMetaOut:
             for code in SUPPORTED_LANGUAGES
         ],
         grind_sizes=grind_sizes,
+        knowledge_levels=knowledge_levels,
     )
 
 
@@ -122,6 +144,10 @@ def update_me(request: HttpRequest, payload: UserProfileUpdateIn) -> UserProfile
     if "preferred_language" in payload.model_fields_set and payload.preferred_language is not None:
         profile.preferred_language = payload.preferred_language
         changed_fields.append("preferred_language")
+
+    if "knowledge_level" in payload.model_fields_set and payload.knowledge_level is not None:
+        profile.knowledge_level = payload.knowledge_level
+        changed_fields.append("knowledge_level")
 
     if changed_fields:
         profile.save(update_fields=[*changed_fields, "updated_at"])
@@ -193,6 +219,14 @@ def _get_group_brew_or_404(
             )
         )
     return get_object_or_404(queryset, id=brew_id)
+
+
+def _get_group_brew_with_coffee_or_404(request: HttpRequest, brew_id: UUID) -> BrewRound:
+    return get_object_or_404(
+        BrewRound.objects.select_related("coffee", "logged_by"),
+        id=brew_id,
+        group_id=request.auth.default_group_id,
+    )
 
 
 @api.get("/coffees", response=list[CoffeeOut], tags=["Coffees"])
@@ -473,6 +507,77 @@ def delete_my_tasting(request: HttpRequest, brew_id: UUID) -> Status[None]:
     )
     tasting.delete()
     return Status(204, None)
+
+
+@api.get(
+    "/brews/{brew_id}/tastings/agent/questions",
+    response=TastingAgentQuestionsOut,
+    tags=["Tastings"],
+)
+def get_guided_tasting_questions(
+    request: HttpRequest,
+    brew_id: UUID,
+) -> TastingAgentQuestionsOut:
+    """Read UserProfile.knowledge_level (0-5) via Google ADK and return 3 adaptive questions."""
+    brew_round = _get_group_brew_with_coffee_or_404(request, brew_id)
+    active_lang = resolve_request_language(request)
+    context = build_taster_brew_context(
+        user=request.auth,
+        brew_round=brew_round,
+        language=active_lang,
+    )
+    try:
+        return generate_tasting_questions(context)
+    except TastingAgentError as exc:
+        raise HttpError(
+            503,
+            get_error_message("tasting_agent_unavailable", request=request),
+        ) from exc
+
+
+@api.post(
+    "/brews/{brew_id}/tastings/agent/submit",
+    response=CupTastingOut,
+    tags=["Tastings"],
+)
+def submit_guided_tasting(
+    request: HttpRequest,
+    brew_id: UUID,
+    payload: TastingAgentSubmitIn,
+) -> CupTasting:
+    """Format tasting answers via Google ADK, validate via Pydantic, and upsert to database."""
+    brew_round = _get_group_brew_with_coffee_or_404(request, brew_id)
+    active_lang = resolve_request_language(request)
+    context = build_taster_brew_context(
+        user=request.auth,
+        brew_round=brew_round,
+        language=active_lang,
+    )
+    try:
+        validated_tasting = format_tasting_submission(context, payload)
+    except TastingAgentValidationError as exc:
+        raise HttpError(
+            422,
+            get_error_message("tasting_agent_validation_failed", request=request),
+        ) from exc
+    except TastingAgentError as exc:
+        raise HttpError(
+            503,
+            get_error_message("tasting_agent_unavailable", request=request),
+        ) from exc
+
+    tasting, _ = CupTasting.objects.update_or_create(
+        brew_round=brew_round,
+        taster=request.auth,
+        defaults={
+            "group_id": brew_round.group_id,
+            "cup_count": validated_tasting.cup_count,
+            "rating": validated_tasting.rating,
+            "flavor_notes": validated_tasting.flavor_notes,
+            "comments": validated_tasting.comments,
+        },
+    )
+    return tasting
 
 
 @api.get("/summary", response=GroupSummaryOut, tags=["Summary"])

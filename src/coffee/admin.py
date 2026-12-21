@@ -19,11 +19,12 @@ class UserProfileAdmin(admin.ModelAdmin):
         "display_name",
         "email",
         "preferred_language",
+        "knowledge_level",
         "firebase_uid",
         "default_group",
         "created_at",
     )
-    list_filter = ("preferred_language", "default_group")
+    list_filter = ("preferred_language", "knowledge_level", "default_group")
     search_fields = ("display_name", "email", "firebase_uid")
     readonly_fields = ("id", "created_at", "updated_at")
     list_select_related = ("default_group",)

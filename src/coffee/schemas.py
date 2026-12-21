@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from ninja import Schema
@@ -27,6 +27,17 @@ def _strip_blank_to_none(value: object) -> object:
 
 
 GrindSizeQuery = Annotated[GrindSize | None, BeforeValidator(_strip_blank_to_none)]
+KnowledgeTier = Literal["beginner", "intermediate", "advanced"]
+QuestionInputType = Literal["single_select", "multi_select", "open"]
+
+
+def resolve_knowledge_tier(knowledge_level: int) -> KnowledgeTier:
+    """Map a 0..5 knowledge level to its adaptive question tier."""
+    if knowledge_level <= 1:
+        return "beginner"
+    if knowledge_level <= 3:
+        return "intermediate"
+    return "advanced"
 
 
 class GroupOut(Schema):
@@ -48,6 +59,7 @@ class UserProfileOut(Schema):
     display_name: str
     avatar_url: str | None = None
     preferred_language: Language
+    knowledge_level: int = Field(default=0, ge=0, le=5)
     default_group: GroupOut
     created_at: datetime
     updated_at: datetime
@@ -57,6 +69,14 @@ class UserProfileUpdateIn(Schema):
     display_name: str | None = Field(default=None, max_length=150)
     avatar_url: AnyHttpUrl | None = None
     preferred_language: Language | None = None
+    knowledge_level: int | None = Field(default=None, ge=0, le=5)
+
+    @field_validator("knowledge_level", mode="before")
+    @classmethod
+    def reject_knowledge_level_boolean(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("knowledge_level must be an integer")
+        return value
 
     @field_validator("display_name")
     @classmethod
@@ -77,7 +97,7 @@ class UserProfileUpdateIn(Schema):
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self) -> "UserProfileUpdateIn":
-        for field_name in ("display_name", "preferred_language"):
+        for field_name in ("display_name", "preferred_language", "knowledge_level"):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null")
         return self
@@ -93,11 +113,18 @@ class ChoiceOptionOut(Schema):
     label: str
 
 
+class KnowledgeLevelOptionOut(Schema):
+    level: int = Field(..., ge=0, le=5)
+    tier: KnowledgeTier
+    label: str
+
+
 class ApiMetaOut(Schema):
     language: Language
     default_language: Language
     supported_languages: list[LanguageOptionOut]
     grind_sizes: list[ChoiceOptionOut]
+    knowledge_levels: list[KnowledgeLevelOptionOut] = Field(default_factory=list)
 
 
 class SignedUploadIn(Schema):
@@ -335,6 +362,148 @@ class CupTastingOut(Schema):
     comments: str
     created_at: datetime
     updated_at: datetime
+
+
+class TastingQuestionOut(Schema):
+    id: str = Field(..., min_length=1, max_length=32)
+    prompt: str = Field(..., min_length=1, max_length=500)
+    input_type: QuestionInputType
+    options: list[str] = Field(default_factory=list)
+    placeholder: str | None = Field(default=None, max_length=250)
+
+    @field_validator("id", "prompt")
+    @classmethod
+    def validate_non_blank_text(cls, value: str, info: ValidationInfo) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} must not be blank")
+        return cleaned
+
+    @field_validator("placeholder")
+    @classmethod
+    def normalize_placeholder(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def validate_options_for_input_type(self) -> "TastingQuestionOut":
+        cleaned_options: list[str] = []
+        seen: set[str] = set()
+        for raw_option in self.options:
+            item = raw_option.strip()
+            if not item:
+                continue
+            key = item.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned_options.append(item)
+
+        if self.input_type in ("single_select", "multi_select"):
+            if len(cleaned_options) < 2:
+                raise ValueError(f"{self.input_type} questions require at least 2 options")
+            self.options = cleaned_options
+        else:
+            self.options = []
+        return self
+
+
+class TastingAgentQuestionsOut(Schema):
+    brew_round_id: UUID
+    knowledge_level: int = Field(..., ge=0, le=5)
+    knowledge_tier: KnowledgeTier
+    language: Language
+    cup_count_default: int = Field(default=1, ge=1)
+    questions: list[TastingQuestionOut] = Field(..., min_length=3, max_length=3)
+
+    @model_validator(mode="after")
+    def validate_questions_and_tier_rules(self) -> "TastingAgentQuestionsOut":
+        expected_tier = resolve_knowledge_tier(self.knowledge_level)
+        if self.knowledge_tier != expected_tier:
+            raise ValueError(
+                f"knowledge_tier '{self.knowledge_tier}' does not match "
+                f"knowledge_level {self.knowledge_level} (expected '{expected_tier}')"
+            )
+
+        ids = [question.id for question in self.questions]
+        if len(set(ids)) != len(ids):
+            raise ValueError("question ids must be unique")
+
+        open_count = sum(1 for question in self.questions if question.input_type == "open")
+        if self.knowledge_tier == "beginner" and open_count != 0:
+            raise ValueError("beginner tier (levels 0-1) must contain only selectable questions")
+        if self.knowledge_tier == "intermediate" and open_count != 1:
+            raise ValueError(
+                "intermediate tier (levels 2-3) must contain 2 selectable "
+                "questions and 1 open question"
+            )
+        if self.knowledge_tier == "advanced" and open_count < 2:
+            raise ValueError("advanced tier (levels 4-5) must contain at least 2 open questions")
+
+        return self
+
+
+class TastingQuestionAnswerIn(Schema):
+    question_id: str = Field(..., min_length=1, max_length=32)
+    prompt: str = Field(..., min_length=1, max_length=500)
+    input_type: QuestionInputType
+    selected_options: list[str] = Field(default_factory=list)
+    open_answer: str = ""
+
+    @field_validator("question_id", "prompt")
+    @classmethod
+    def validate_required_strings(cls, value: str, info: ValidationInfo) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} must not be blank")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_answer_matches_input_type(self) -> "TastingQuestionAnswerIn":
+        cleaned_options: list[str] = []
+        seen: set[str] = set()
+        for raw_option in self.selected_options:
+            item = raw_option.strip()
+            if not item:
+                continue
+            key = item.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned_options.append(item)
+
+        cleaned_open = self.open_answer.strip()
+
+        if self.input_type == "single_select" and len(cleaned_options) != 1:
+            raise ValueError("single_select requires exactly 1 selected option")
+        if self.input_type == "multi_select" and len(cleaned_options) < 1:
+            raise ValueError("multi_select requires at least 1 selected option")
+        if self.input_type == "open" and not cleaned_open:
+            raise ValueError("open question requires a non-blank open_answer")
+
+        self.selected_options = cleaned_options
+        self.open_answer = cleaned_open
+        return self
+
+
+class TastingAgentSubmitIn(Schema):
+    cup_count: int = Field(default=1, ge=1)
+    rating: int | None = Field(default=None, ge=1, le=5)
+    answers: list[TastingQuestionAnswerIn] = Field(..., min_length=3, max_length=3)
+
+    @field_validator("cup_count", "rating", mode="before")
+    @classmethod
+    def reject_booleans(cls, value: object, info: ValidationInfo) -> object:
+        if isinstance(value, bool):
+            raise ValueError(f"{info.field_name} must be an integer")
+        return value
+
+    @model_validator(mode="after")
+    def validate_unique_question_ids(self) -> "TastingAgentSubmitIn":
+        question_ids = [answer.question_id for answer in self.answers]
+        if len(set(question_ids)) != len(question_ids):
+            raise ValueError("answers must reference 3 distinct question_id values")
+        return self
 
 
 class BrewRoundDetailOut(BrewRoundOut):

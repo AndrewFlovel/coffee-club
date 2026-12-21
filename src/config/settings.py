@@ -188,8 +188,13 @@ LOGGING = {
     },
 }
 
-# External service configuration (consumed in Phases 2, 3, and 8)
+# External service configuration (consumed in Phases 2, 3, 8, and 10)
 SUPABASE_URL = env("SUPABASE_URL", default="")
 SUPABASE_SERVICE_ROLE_KEY = env("SUPABASE_SERVICE_ROLE_KEY", default="")
 FIREBASE_PROJECT_ID = env("FIREBASE_PROJECT_ID", default="")
 GOOGLE_APPLICATION_CREDENTIALS = env("GOOGLE_APPLICATION_CREDENTIALS", default="")
+GEMINI_API_KEY = env("GEMINI_API_KEY", default=env("GOOGLE_API_KEY", default=""))
+ADK_MODEL = env("ADK_MODEL", default="gemini-2.5-flash")
+GOOGLE_GENAI_USE_VERTEXAI = env.bool("GOOGLE_GENAI_USE_VERTEXAI", default=False)
+GOOGLE_CLOUD_PROJECT = env("GOOGLE_CLOUD_PROJECT", default=FIREBASE_PROJECT_ID)
+GOOGLE_CLOUD_LOCATION = env("GOOGLE_CLOUD_LOCATION", default="us-central1")

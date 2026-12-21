@@ -1,7 +1,7 @@
 # Specialty Coffee Group Tracker — Feature-by-Feature Implementation Plan
 
 **Reference Specification:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md) (MVP v1.0)  
-**Target Stack:** Python 3.12+, Django 5.1+, Django Ninja, `uv`, Supabase (PostgreSQL, Storage, Realtime), Firebase Admin SDK, Docker, GCP Cloud Run, React + TypeScript + Vite (`i18next`)  
+**Target Stack:** Python 3.12+, Django 5.1+, Django Ninja, `uv`, Google ADK (`google-adk`), Supabase (PostgreSQL, Storage, Realtime), Firebase Admin SDK, Docker, GCP Cloud Run, React + TypeScript + Vite (`i18next`)  
 **Localization Strategy:** Spanish (`es`) primary/default across backend data defaults, Django Admin, API messages, and Web SPA, with dynamic switching to English (`en`) via `Accept-Language`, `UserProfile.preferred_language`, `/i18n/`, and the frontend language switcher.
 
 ---
@@ -23,7 +23,9 @@ flowchart LR
     P6 --> P8["Phase 8: Realtime, Firebase Auth & RLS"]
     P7 --> P9["Phase 9: Docker, Cloud Run & QA"]
     P8 --> P9
-    P9 --> P10["Phase 10: Web Frontend SPA (ES primary / EN switchable)"]
+    P6 --> P10["Phase 10: Google ADK Guided Cup Tasting Agent"]
+    P9 --> P10
+    P10 --> P11["Phase 11: Web Frontend SPA (ES primary / EN switchable)"]
 ```
 
 ### Phase Overview
@@ -39,7 +41,8 @@ flowchart LR
 | **Phase 7** | Group Consumption Summary | `GET /api/v1/summary`, `GroupSummaryOut` |
 | **Phase 8** | Supabase Realtime, Third-Party Auth & RLS | `supabase_realtime` publication, RLS policies, bucket setup |
 | **Phase 9** | Containerization, Cloud Run & MVP QA | `Dockerfile`, `docker-compose.yml`, `README.md`, end-to-end verification |
-| **Phase 10** | Web Frontend SPA (`es` primary / `en` switcher) | `frontend/` (React + Vite + `i18next`), Firebase Auth, Supabase Storage & Realtime |
+| **Phase 10** | Google ADK Guided Cup Tasting Agent | `UserProfile.knowledge_level` (`0–5`), `services/tasting_agent.py`, `GET/POST /api/v1/brews/{brew_id}/tastings/agent/*` |
+| **Phase 11** | Web Frontend SPA (`es` primary / `en` switcher) | `frontend/` (React + Vite + `i18next`), Firebase Auth, ADK Guided Tastings, Supabase Storage & Realtime |
 
 ---
 
@@ -299,23 +302,56 @@ flowchart LR
 
 ---
 
-## Phase 10 — Web Frontend SPA (Spanish Primary, Switchable to English)
+## Phase 10 — Feature: Google ADK Guided Cup Tasting Agent (`/api/v1/brews/{brew_id}/tastings/agent/*`)
 
-**Goal:** Build a responsive Web SPA in `frontend/` with **Spanish (`es`) as the primary/default language** and an instant **English (`en`) language switcher**, wired to Firebase Auth, the Django Ninja REST API (`/api/v1/*`), Supabase Storage direct uploads, and Supabase Realtime live updates.
+**Goal:** Add a `0–5` coffee `knowledge_level` to `UserProfile` and orchestrate a **Google ADK (`google-adk`)** multi-agent pipeline that (1) reads the authenticated taster's `knowledge_level` and brew context to format **3 level-tailored tasting questions** (selectable options vs. open-ended sensory prompts in `es`/`en`), and (2) transforms the user's answers into a normalized `CupTasting` payload validated strictly through Pydantic (`CupTastingUpsertIn`) before upserting into PostgreSQL.
+
+### Tasks
+- [x] Add `google-adk` dependency in `pyproject.toml` / `uv.lock` and configure `GEMINI_API_KEY` (or Vertex AI ADC via `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) and `ADK_MODEL` in `src/config/settings.py`, `src/config/settings_test.py`, and `.env.example`.
+- [x] Add `knowledge_level` (`PositiveSmallIntegerField`, `default=0`, `0..5` validators + DB `CheckConstraint` `valid_userprofile_knowledge_level_range`) to `UserProfile` in `src/coffee/models.py`, generate migration `0007_userprofile_knowledge_level.py`, expose `knowledge_level` in `GET/PATCH /api/v1/me` and Django Admin, and return localized `knowledge_levels` (`0..5`) in `GET /api/v1/meta`.
+- [x] Define Pydantic schemas in `src/coffee/schemas.py` (`KnowledgeLevelOptionOut`, `TastingQuestionOut`, `TastingAgentQuestionsOut`, `TastingQuestionAnswerIn`, `TastingAgentSubmitIn`) enforcing question counts (`3`), tier-appropriate `input_type` rules (`single_select`, `multi_select`, `open`), and answer completeness.
+- [x] Implement the two-stage Google ADK pipeline in `src/coffee/services/tasting_agent.py` using `SequentialAgent`, `LlmAgent`, `ToolContext` tools, `output_schema`, and `InMemoryRunner` (with deterministic bilingual `es`/`en` fallback when offline or unconfigured):
+  - **Stage 1 (Profile Reader -> Question Formatter):** Tool inspects `UserProfile.knowledge_level` (`0..5`) and brew/coffee context (`origin`, `roaster`, `varietal_or_process`, `method_name`, `grind_size`, `dose_yield_ratio`), formatting 3 questions by tier:
+    - **Tier 1 (`0–1`, Beginner):** 3 selectable option questions (`single_select` / `multi_select`) in everyday approachable language.
+    - **Tier 2 (`2–3`, Intermediate):** 2 selectable option questions + 1 guided `open` text question.
+    - **Tier 3 (`4–5`, Advanced / Cupper):** 2 `open` sensory analysis questions + 1 technical SCA sensory `multi_select` / `open` question.
+  - **Stage 2 (Submission Reader -> Database Payload Formatter -> Pydantic Validation):** Formats the user's 3 answers + `cup_count` (and optional explicit `rating`) into `{cup_count, rating, flavor_notes, comments}` and validates strictly via `CupTastingUpsertIn.model_validate(...)` before database persistence.
+- [x] Expose guided cup-tasting endpoints in `src/coffee/api.py`:
+  - `GET /api/v1/brews/{brew_id}/tastings/agent/questions`: returns `200: TastingAgentQuestionsOut` scoped to the user's group and active language (`es`/`en`).
+  - `POST /api/v1/brews/{brew_id}/tastings/agent/submit`: formats answers via Google ADK, enforces backend `CupTastingUpsertIn` Pydantic validation (`422` on failure), upserts into `CupTasting` (`coffee_cuptasting`), and returns `200: CupTastingOut`.
+- [x] Add `src/coffee/tests/test_tasting_agent.py` and expand profile/model tests covering `knowledge_level` bounds (`0..5`), real ADK `SequentialAgent` + `InMemoryRunner` execution with a `BaseLlm` test double, all 3 knowledge tiers in `es` and `en`, offline fallback, `422` Pydantic validation guards, and idempotent `CupTasting` database persistence.
+
+### Files Created / Updated
+- `pyproject.toml`, `uv.lock`, `.env.example`, `README.md`
+- `src/config/{settings.py, settings_test.py}`
+- `src/coffee/{models.py, migrations/0007_userprofile_knowledge_level.py, i18n.py, admin.py, schemas.py, api.py}`
+- `src/coffee/services/tasting_agent.py`
+- `src/coffee/tests/{test_tasting_agent.py, test_auth_and_profile.py, test_models.py}`
+
+### Verification / Exit Criteria
+- `PATCH /api/v1/me` persists `knowledge_level` (`0..5`) and rejects out-of-range/invalid values with `422`.
+- `GET /api/v1/brews/{brew_id}/tastings/agent/questions` reads `UserProfile.knowledge_level` through the Google ADK pipeline and returns 3 validated questions matching the user's tier (`0–1`, `2–3`, `4–5`) and active language (`es`/`en`).
+- `POST /api/v1/brews/{brew_id}/tastings/agent/submit` formats user answers through Google ADK, validates strictly via `CupTastingUpsertIn`, upserts into `coffee_cuptasting`, and updates live `BrewRound` aggregates.
+
+---
+
+## Phase 11 — Web Frontend SPA (Spanish Primary, Switchable to English)
+
+**Goal:** Build a responsive Web SPA in `frontend/` with **Spanish (`es`) as the primary/default language** and an instant **English (`en`) language switcher**, wired to Firebase Auth, the Django Ninja REST API (`/api/v1/*`), the Google ADK guided cup-tasting form, Supabase Storage direct uploads, and Supabase Realtime live updates.
 
 ### Tasks
 - [ ] Scaffold `frontend/` with **React + TypeScript + Vite**, configuring `i18next` / `react-i18next` with `fallbackLng: "es"`, `lng: "es"`, and complete `locales/es/common.json` + `locales/en/common.json` translation dictionaries.
 - [ ] Build typed API client (`frontend/src/api/client.ts`) that:
   - Attaches Firebase `Authorization: Bearer <ID_TOKEN>` and the active `Accept-Language: es|en` header to every request.
-  - Fetches `GET /api/v1/meta` to render localized `GrindSize` labels from the backend and syncs user-selected language changes via `PATCH /api/v1/me` (`preferred_language`).
-- [ ] Implement header & profile **ES / EN language switcher**, persisting preference in `localStorage`, updating `i18next`, and formatting dates/numbers via `Intl.DateTimeFormat` / `Intl.NumberFormat` (`es` vs `en`).
+  - Fetches `GET /api/v1/meta` to render localized `GrindSize` and `knowledge_levels` (`0–5`) labels from the backend and syncs user-selected language and coffee `knowledge_level` changes via `PATCH /api/v1/me`.
+- [ ] Implement header & profile **ES / EN language switcher** and **Coffee Knowledge Level (`0–5`) selector**, persisting language preference in `localStorage`, updating `i18next`, and formatting dates/numbers via `Intl.DateTimeFormat` / `Intl.NumberFormat` (`es` vs `en`).
 - [ ] Implement core UI flows in Spanish with full English switching:
-  - Firebase Auth sign-in/sign-out and User Profile settings.
+  - Firebase Auth sign-in/sign-out and User Profile settings (`display_name`, `avatar_url`, `preferred_language`, `knowledge_level` `0–5`).
   - **Cafés de la Semana / Coffees of the Week:** active/archived list, detail view with participated brews & filter facets (`search`, `method_name`, `grind_size`, `from_date`, `to_date`), create/edit/archive forms, and coffee bag image upload via `POST /api/v1/uploads/signed-url`.
   - **Rondas de Preparación / Brewing Rounds ("Método del Día"):** log/edit/delete rounds with live `dose:yield` preview and brew setup image upload.
-  - **Catas / Cup Tastings:** upsert/delete user tasting (`cup_count`, `1–5` rating, `flavor_notes`, `comments`) with live group cup counters updated via Supabase Realtime (`postgres_changes` filtered by `group_id`).
+  - **Catas Guiadas por Agente / Guided Cup Tastings:** load the 3 adaptive ADK questions (`GET /api/v1/brews/{brew_id}/tastings/agent/questions`), render `single_select`, `multi_select`, and `open` inputs dynamically alongside `cup_count` (and optional rating override), submit via `POST /api/v1/brews/{brew_id}/tastings/agent/submit` (plus direct edit/delete via `PUT/DELETE /api/v1/brews/{brew_id}/tastings/me`), and display live group cup counters updated via Supabase Realtime (`postgres_changes` filtered by `group_id`).
   - **Resumen del Grupo / Group Summary:** consumption analytics across date ranges (`GET /api/v1/summary`).
-- [ ] Add frontend unit/component tests (Vitest + Testing Library) verifying Spanish default rendering, switching to English across screens, `Accept-Language` header propagation, and form/API integration; configure CORS & `docker-compose.yml` frontend service (or static build serving).
+- [ ] Add frontend unit/component tests (Vitest + Testing Library) verifying Spanish default rendering, switching to English across screens, `Accept-Language` header propagation, dynamic rendering of ADK `single_select`/`multi_select`/`open` tasting questions, and form/API integration; configure CORS & `docker-compose.yml` frontend service (or static build serving).
 
 ### Files Created / Updated
 - `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/i18n/{index.ts, locales/es/common.json, locales/en/common.json}`
