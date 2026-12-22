@@ -1,6 +1,6 @@
 # Specialty Coffee Group Tracker
 
-Full-stack application for tracking a group's specialty coffee beans, brewing rounds ("Method of the Day"), and Google ADK-guided cup tastings. Built with a **Python 3.12+ / Django 5.1+ / Django Ninja** REST API (`uv`, `google-adk`) and a **React 19 + TypeScript + Vite + Tailwind CSS v4** Web SPA (`frontend/`, Spanish `es` primary with dynamic English `en` switching), architected for **Supabase** (PostgreSQL, Storage, Realtime), **Firebase Authentication**, **Docker**, and **GCP Cloud Run**.
+Full-stack application for tracking a group's specialty coffee beans, brewing rounds ("Method of the Day"), and Google ADK-guided cup tastings. Built with a **Python 3.12+ / Django 5.1+ / Django Ninja** REST API (`uv`, `google-adk`) and a **React 19 + TypeScript + Vite + Tailwind CSS v4** Web SPA (`frontend/`, Spanish `es` primary with dynamic English `en` switching), architected for **Supabase** (PostgreSQL, Storage, Realtime), **Firebase Authentication**, **Docker**, **GCP Cloud Run** (backend), and **Vercel** (frontend SPA).
 
 - **Technical Specification:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md)
 - **Implementation Plan:** [PLAN.md](./PLAN.md)
@@ -38,6 +38,7 @@ coffee-club/
 │   ├── Dockerfile
 │   ├── nginx.conf.template
 │   ├── package.json
+│   ├── vercel.json
 │   ├── vite.config.ts
 │   └── src/
 │       ├── api/               # Typed /api/v1 client & schema interfaces
@@ -159,7 +160,7 @@ When `DATABASE_URL` is unset or empty, [`src/config/settings.py`](./src/config/s
 | `GOOGLE_GENAI_USE_VERTEXAI` | Set `True` on GCP Cloud Run to authenticate Google ADK via Vertex AI ADC instead of `GEMINI_API_KEY` (default: `False`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI mode (defaults to `FIREBASE_PROJECT_ID`) |
 | `GOOGLE_CLOUD_LOCATION` | GCP region for Vertex AI mode (default: `us-central1`) |
-| `VITE_API_BASE_URL` | Frontend base URL for Django API (`http://localhost:8080` locally, or empty when using Vite/Nginx proxy) |
+| `VITE_API_BASE_URL` | Frontend base URL for Django API (`http://localhost:8080` locally, your deployed Cloud Run URL on Vercel, or empty when using Vite/Nginx proxy) |
 | `VITE_SUPABASE_URL` | Supabase project URL used by the SPA for public Storage image URLs and Realtime WebSockets |
 | `VITE_SUPABASE_ANON_KEY` | Supabase anon/public key used to open Realtime channels authenticated with Firebase ID tokens |
 | `VITE_FIREBASE_API_KEY` | Firebase Web API key for Google & Email/Password sign-in |
@@ -420,12 +421,48 @@ gcloud run deploy coffee-club-api \
   --service-account="coffee-club-run@${PROJECT_ID}.iam.gserviceaccount.com" \
   --allow-unauthenticated \
   --port=8080 \
-  --set-env-vars="DJANGO_DEBUG=False,DJANGO_ALLOWED_HOSTS=.run.app,CORS_ALLOWED_ORIGINS=https://your-frontend.app,CSRF_TRUSTED_ORIGINS=https://your-service.run.app,SUPABASE_URL=https://[project-ref].supabase.co,FIREBASE_PROJECT_ID=your-firebase-project-id" \
+  --set-env-vars="DJANGO_DEBUG=False,DJANGO_ALLOWED_HOSTS=.run.app,CORS_ALLOWED_ORIGINS=https://your-app.vercel.app,CSRF_TRUSTED_ORIGINS=https://your-service.run.app,SUPABASE_URL=https://[project-ref].supabase.co,FIREBASE_PROJECT_ID=your-firebase-project-id" \
   --set-secrets="DJANGO_SECRET_KEY=django-secret-key:latest,DATABASE_URL=database-url:latest,SUPABASE_SERVICE_ROLE_KEY=supabase-service-role-key:latest" \
   --startup-probe="httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=5,periodSeconds=5,failureThreshold=6" \
   --liveness-probe="httpGet.path=/health,httpGet.port=8080,periodSeconds=30,failureThreshold=3" \
   --readiness-probe="httpGet.path=/health/ready,httpGet.port=8080,periodSeconds=10,failureThreshold=3"
 ```
+
+---
+
+## Vercel Frontend Deployment
+
+Deploy the `frontend/` SPA to Vercel alongside the Cloud Run backend.
+
+### 1. Project Settings
+
+Import the repository in Vercel and configure the following build settings:
+
+- **Root Directory:** `frontend`
+- **Framework Preset:** `Vite`
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+
+### 2. SPA Routing (`frontend/vercel.json`)
+
+[`frontend/vercel.json`](./frontend/vercel.json) defines a catch-all rewrite from `/(.*)` to `/index.html` so direct navigation and page refreshes on client-side React Router routes resolve to the SPA instead of returning `404`.
+
+### 3. Environment Variables
+
+Configure the following variables in Vercel (**Settings → Environment Variables**), matching [`frontend/.env.example`](./frontend/.env.example):
+
+- `VITE_API_BASE_URL` (your deployed Cloud Run backend URL, e.g., `https://your-service.run.app`)
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_APP_ID`
+
+### 4. Post-Deployment Wiring
+
+- Add the Vercel origin (`https://<your-app>.vercel.app`) to `CORS_ALLOWED_ORIGINS` on the Cloud Run backend service.
+- Add the Vercel domain under **Firebase Console → Authentication → Settings → Authorized domains** so Firebase sign-in works from the deployed frontend.
 
 ---
 
