@@ -46,11 +46,28 @@
     "submitting": "Autenticando...",
     "firebaseNotConfiguredTitle": "Configuración de Firebase pendiente",
     "firebaseNotConfiguredBody": "Define VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID y VITE_FIREBASE_APP_ID en tu archivo .env para habilitar el inicio de sesión.",
+    "verifiedBanner": "¡Tu correo fue verificado! Inicia sesión o continúa para entrar al club.",
+    "verifyEmail": {
+      "badge": "Verificación de correo",
+      "title": "Revisa tu bandeja de entrada",
+      "subtitle": "Para proteger el club, debes verificar tu correo electrónico antes de acceder.",
+      "sentTo": "Enviamos un enlace de verificación a {{email}}.",
+      "checkSpamHint": "Si no lo encuentras, revisa tu carpeta de spam o correo no deseado.",
+      "continueButton": "Ya verifiqué mi correo",
+      "checkingButton": "Verificando...",
+      "stillUnverified": "Tu correo aún figura como no verificado. Abre el enlace que enviamos y vuelve a intentarlo.",
+      "resendButton": "Reenviar correo de verificación",
+      "resendingButton": "Reenviando...",
+      "resendCooldown": "Reenviar disponible en {{seconds}} s",
+      "resentSuccess": "Enviamos un nuevo correo de verificación.",
+      "signOutButton": "Cerrar sesión"
+    },
     "errors": {
       "invalidCredential": "Correo o contraseña incorrectos. Verifica tus datos.",
       "emailInUse": "Este correo ya está registrado. Intenta iniciar sesión.",
       "weakPassword": "La contraseña debe tener al menos 6 caracteres.",
       "popupClosed": "Se cerró la ventana de Google antes de completar el acceso.",
+      "tooManyRequests": "Demasiados intentos seguidos. Espera un momento antes de volver a intentarlo.",
       "networkError": "Error de red al conectar con el servicio de autenticación.",
       "generic": "No se pudo completar la autenticación. Inténtalo nuevamente."
     }

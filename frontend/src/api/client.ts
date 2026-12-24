@@ -26,12 +26,19 @@ import type {
 export class ApiClientError extends Error {
   readonly status: number;
   readonly rawDetail: unknown;
+  readonly code: string | null;
 
-  constructor(status: number, message: string, rawDetail?: unknown) {
+  constructor(
+    status: number,
+    message: string,
+    rawDetail?: unknown,
+    code?: string | null,
+  ) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.rawDetail = rawDetail;
+    this.code = code !== undefined ? code : extractErrorCode(rawDetail);
   }
 }
 
@@ -53,6 +60,16 @@ function buildQueryString(
   }
   const serialized = searchParams.toString();
   return serialized ? `?${serialized}` : "";
+}
+
+function extractErrorCode(payload: unknown): string | null {
+  if (typeof payload === "object" && payload !== null && "code" in payload) {
+    const code = (payload as { code: unknown }).code;
+    if (typeof code === "string" && code.trim()) {
+      return code.trim();
+    }
+  }
+  return null;
 }
 
 function extractErrorMessage(payload: unknown, fallbackStatus: number): string {

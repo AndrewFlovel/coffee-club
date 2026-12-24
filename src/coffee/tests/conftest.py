@@ -70,10 +70,13 @@ def auth_headers_factory(
         email: str,
         name: str | None = None,
         picture: str | None = None,
+        email_verified: bool | None = True,
         token: str | None = None,
     ) -> dict[str, str]:
         resolved_token = token or f"token-{uid}"
         claims: dict[str, Any] = {"uid": uid, "email": email}
+        if email_verified is not None:
+            claims["email_verified"] = email_verified
         if name is not None:
             claims["name"] = name
         if picture is not None:

@@ -83,6 +83,34 @@ describe("Typed API client & Supabase Storage helpers", () => {
       expect.objectContaining<Partial<ApiClientError>>({
         status: 403,
         message: "Solo quien creó este café puede eliminarlo",
+        code: null,
+      }),
+    );
+  });
+
+  it("extracts machine-readable ErrorOut.code into ApiClientError.code", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: "Debes verificar tu correo electrónico antes de continuar.",
+          code: "email_not_verified",
+        }),
+        { status: 403 },
+      ),
+    );
+
+    const client = createApiClient({
+      baseUrl: "http://localhost:8080",
+      getLanguage: () => "es",
+      getIdToken: async () => "tok",
+      fetchImpl: fetchMock,
+    });
+
+    await expect(client.getMe()).rejects.toEqual(
+      expect.objectContaining<Partial<ApiClientError>>({
+        status: 403,
+        message: "Debes verificar tu correo electrónico antes de continuar.",
+        code: "email_not_verified",
       }),
     );
   });

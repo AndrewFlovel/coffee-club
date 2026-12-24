@@ -160,6 +160,7 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
         email: "andres@example.com",
         displayName: "Andrés Flores",
         photoURL: null,
+        emailVerified: true,
       });
       return () => undefined;
     });

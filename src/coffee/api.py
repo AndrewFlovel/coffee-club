@@ -25,6 +25,7 @@ from ninja import NinjaAPI, Status
 from ninja.errors import HttpError
 
 from coffee.auth import FirebaseBearerAuth
+from coffee.errors import ApiError
 from coffee.i18n import (
     DEFAULT_LANGUAGE,
     LANGUAGE_LABELS,
@@ -92,6 +93,16 @@ api = NinjaAPI(
     urls_namespace="api-v1",
     auth=FirebaseBearerAuth(),
 )
+
+
+@api.exception_handler(ApiError)
+def handle_api_error(request: HttpRequest, exc: ApiError):
+    """Serialize structured ApiError responses with a machine-readable code."""
+    return api.create_response(
+        request,
+        {"detail": exc.message, "code": exc.code},
+        status=exc.status_code,
+    )
 
 
 @api.get("/meta", auth=None, response=ApiMetaOut, tags=["Meta"])

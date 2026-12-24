@@ -404,13 +404,13 @@ flowchart LR
 **Goal:** Require verified email addresses on email/password accounts using Firebase's native `sendEmailVerification` link and enforce `email_verified=true` on the backend before provisioning `UserProfile`, with zero SMTP infrastructure.
 
 ### Tasks
-- [ ] Add `ApiError(status_code, message, code)` exception, `@api.exception_handler(ApiError)`, and `code: str | None = None` on `ErrorOut` in `src/coffee/schemas.py` / `src/coffee/api.py`.
-- [ ] Add `ENFORCE_EMAIL_VERIFICATION` env setting (default `True`) in `src/config/settings.py`, `src/config/settings_test.py`, and `.env.example`.
-- [ ] Update `FirebaseBearerAuth.authenticate()` in `src/coffee/auth.py` to enforce `decoded.get("email_verified") is True` BEFORE `UserProfile.objects.get_or_create(...)`, raising `403` with `code="email_not_verified"` and localized `es`/`en` message.
-- [ ] Update `src/coffee/i18n.py` with bilingual `email_not_verified` copy (and prepare v2.0 error codes).
-- [ ] Update `frontend/src/lib/firebase.ts` (`emailVerified` on `AuthUserSummary`, `auth.languageCode = activeLang`, `sendEmailVerification` on signup, `resendVerificationEmail`, `reloadCurrentUser`, `auth/too-many-requests` error mapping).
-- [ ] Add `frontend/src/pages/VerifyEmailPage.tsx` (reload/continue button, 60-second resend cooldown, sign-out) and update `LoginPage.tsx` (`?verified=1` confirmation banner) and `frontend/src/api/client.ts` (`ApiClientError.code`).
-- [ ] Update `src/coffee/tests/conftest.py` (`email_verified: True` default on mocked tokens) and add email verification tests in `src/coffee/tests/test_auth_and_profile.py` and Vitest.
+- [x] Add `ApiError(status_code, message, code)` exception, `@api.exception_handler(ApiError)`, and `code: str | None = None` on `ErrorOut` in `src/coffee/schemas.py` / `src/coffee/api.py`.
+- [x] Add `ENFORCE_EMAIL_VERIFICATION` env setting (default `True`) in `src/config/settings.py`, `src/config/settings_test.py`, and `.env.example`.
+- [x] Update `FirebaseBearerAuth.authenticate()` in `src/coffee/auth.py` to enforce `decoded.get("email_verified") is True` BEFORE `UserProfile.objects.get_or_create(...)`, raising `403` with `code="email_not_verified"` and localized `es`/`en` message.
+- [x] Update `src/coffee/i18n.py` with bilingual `email_not_verified` copy (and prepare v2.0 error codes).
+- [x] Update `frontend/src/lib/firebase.ts` (`emailVerified` on `AuthUserSummary`, `auth.languageCode = activeLang`, `sendEmailVerification` on signup, `resendVerificationEmail`, `reloadCurrentUser`, `auth/too-many-requests` error mapping).
+- [x] Add `frontend/src/pages/VerifyEmailPage.tsx` (reload/continue button, 60-second resend cooldown, sign-out) and update `LoginPage.tsx` (`?verified=1` confirmation banner) and `frontend/src/api/client.ts` (`ApiClientError.code`).
+- [x] Update `src/coffee/tests/conftest.py` (`email_verified: True` default on mocked tokens) and add email verification tests in `src/coffee/tests/test_auth_and_profile.py` and Vitest.
 
 ### Files Created / Updated
 - `src/config/{settings.py, settings_test.py}`, `.env.example`

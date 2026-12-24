@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 
-import { apiClient } from "../api/client";
+import { ApiClientError, apiClient } from "../api/client";
 import {
   type ApiMetaOut,
   type GrindSize,
@@ -32,6 +32,7 @@ import i18n, {
 import {
   type AuthUserSummary,
   isFirebaseConfigured,
+  reloadCurrentUser,
   signOutUser,
   subscribeToAuthState,
 } from "../lib/firebase";
@@ -167,6 +168,8 @@ export interface AppContextValue {
   firebaseConfigured: boolean;
   authLoading: boolean;
   firebaseUser: AuthUserSummary | null;
+  emailVerificationRequired: boolean;
+  reloadVerificationStatus: () => Promise<boolean>;
   profile: UserProfileOut | null;
   profileError: string | null;
   refreshProfile: () => Promise<void>;
@@ -186,6 +189,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [meta, setMeta] = useState<ApiMetaOut>(() => FALLBACK_META[normalizeLanguage(i18n.language)]);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [firebaseUser, setFirebaseUser] = useState<AuthUserSummary | null>(null);
+  const [emailVerificationRequiredState, setEmailVerificationRequiredState] =
+    useState<boolean>(false);
   const [profile, setProfile] = useState<UserProfileOut | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
@@ -227,6 +232,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setProfileError(null);
     try {
       const me = await apiClient.getMe();
+      setEmailVerificationRequiredState(false);
       setProfile(me);
 
       const currentLang = normalizeLanguage(i18n.language);
@@ -243,6 +249,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch (err) {
+      if (
+        err instanceof ApiClientError &&
+        err.status === 403 &&
+        err.code === "email_not_verified"
+      ) {
+        setProfile(null);
+        setProfileError(null);
+        setEmailVerificationRequiredState(true);
+        return;
+      }
       setProfileError(err instanceof Error ? err.message : "Failed to load profile");
     }
   }, []);
@@ -253,9 +269,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!user) {
         setProfile(null);
         setProfileError(null);
+        setEmailVerificationRequiredState(false);
         setAuthLoading(false);
         return;
       }
+      if (!user.emailVerified) {
+        setProfile(null);
+        setProfileError(null);
+        setEmailVerificationRequiredState(true);
+        setAuthLoading(false);
+        return;
+      }
+      setEmailVerificationRequiredState(false);
       setAuthLoading(true);
       void loadProfile().finally(() => {
         setAuthLoading(false);
@@ -263,6 +288,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
 
     return unsubscribe;
+  }, [loadProfile]);
+
+  const reloadVerificationStatus = useCallback(async (): Promise<boolean> => {
+    const refreshed = await reloadCurrentUser();
+    setFirebaseUser(refreshed);
+    if (!refreshed) {
+      setProfile(null);
+      setProfileError(null);
+      setEmailVerificationRequiredState(false);
+      return false;
+    }
+    if (refreshed.emailVerified) {
+      setEmailVerificationRequiredState(false);
+      setAuthLoading(true);
+      try {
+        await loadProfile();
+      } finally {
+        setAuthLoading(false);
+      }
+      return true;
+    }
+    setEmailVerificationRequiredState(true);
+    return false;
   }, [loadProfile]);
 
   const setLanguage = useCallback(
@@ -350,6 +398,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     profile?.default_group.id,
   );
 
+  const emailVerificationRequired = Boolean(
+    firebaseUser && (!firebaseUser.emailVerified || emailVerificationRequiredState),
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       language,
@@ -361,6 +413,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       firebaseConfigured: isFirebaseConfigured(),
       authLoading,
       firebaseUser,
+      emailVerificationRequired,
+      reloadVerificationStatus,
       profile,
       profileError,
       refreshProfile: loadProfile,
@@ -379,6 +433,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       knowledgeLevelLabel,
       authLoading,
       firebaseUser,
+      emailVerificationRequired,
+      reloadVerificationStatus,
       profile,
       profileError,
       loadProfile,

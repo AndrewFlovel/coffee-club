@@ -109,7 +109,10 @@ def test_me_returns_401_for_invalid_expired_revoked_or_disabled_tokens(
     response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer bad-token")
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
+    assert response.json() == {
+        "detail": "Token de Firebase inválido o expirado",
+        "code": "invalid_firebase_token",
+    }
 
     en_response = client.get(
         "/api/v1/me",
@@ -117,7 +120,10 @@ def test_me_returns_401_for_invalid_expired_revoked_or_disabled_tokens(
         HTTP_ACCEPT_LANGUAGE="en",
     )
     assert en_response.status_code == 401
-    assert en_response.json() == {"detail": "Invalid or expired Firebase token"}
+    assert en_response.json() == {
+        "detail": "Invalid or expired Firebase token",
+        "code": "invalid_firebase_token",
+    }
 
 
 @pytest.mark.django_db
@@ -136,7 +142,10 @@ def test_me_returns_401_when_token_lacks_uid_or_email(client, mock_firebase_auth
     response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer incomplete-token")
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
+    assert response.json() == {
+        "detail": "Token de Firebase inválido o expirado",
+        "code": "invalid_firebase_token",
+    }
 
 
 @pytest.mark.django_db
@@ -149,7 +158,10 @@ def test_me_returns_503_when_certificate_fetch_fails(client, mock_firebase_auth)
     response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer cert-error-token")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Servicio de autenticación no disponible"}
+    assert response.json() == {
+        "detail": "Servicio de autenticación no disponible",
+        "code": "auth_unavailable",
+    }
 
     en_response = client.get(
         "/api/v1/me",
@@ -157,7 +169,10 @@ def test_me_returns_503_when_certificate_fetch_fails(client, mock_firebase_auth)
         HTTP_ACCEPT_LANGUAGE="en",
     )
     assert en_response.status_code == 503
-    assert en_response.json() == {"detail": "Authentication service unavailable"}
+    assert en_response.json() == {
+        "detail": "Authentication service unavailable",
+        "code": "auth_unavailable",
+    }
 
 
 @pytest.mark.django_db
@@ -488,3 +503,133 @@ def test_openapi_schema_exposes_me_endpoints_with_bearer_auth(client):
     assert "Profile" in me_ops["get"]["tags"]
     assert "Profile" in me_ops["patch"]["tags"]
     assert "FirebaseBearerAuth" in schema["components"]["securitySchemes"]
+
+
+@pytest.mark.django_db
+def test_unverified_email_token_returns_403_and_creates_no_profile(client, auth_headers_factory):
+    headers = auth_headers_factory(
+        uid="uid-unverified",
+        email="unverified@example.com",
+        name="Unverified User",
+        email_verified=False,
+    )
+
+    es_response = client.get("/api/v1/me", **headers)
+    assert es_response.status_code == 403
+    assert es_response.json() == {
+        "detail": "Debes verificar tu correo electrónico antes de continuar.",
+        "code": "email_not_verified",
+    }
+
+    en_response = client.get("/api/v1/me", HTTP_ACCEPT_LANGUAGE="en", **headers)
+    assert en_response.status_code == 403
+    assert en_response.json() == {
+        "detail": "You must verify your email address before continuing.",
+        "code": "email_not_verified",
+    }
+
+    assert UserProfile.objects.filter(firebase_uid="uid-unverified").count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "email_verified_claim",
+    [
+        "MISSING",
+        None,
+        "true",
+        1,
+    ],
+)
+def test_missing_or_non_boolean_email_verified_claim_returns_403(
+    client, mock_firebase_auth, email_verified_claim
+):
+    claims: dict[str, object] = {
+        "uid": "uid-bad-claim",
+        "email": "bad.claim@example.com",
+    }
+    if email_verified_claim != "MISSING":
+        claims["email_verified"] = email_verified_claim
+    mock_firebase_auth.register_token("token-bad-claim", claims)
+
+    response = client.get("/api/v1/me", HTTP_AUTHORIZATION="Bearer token-bad-claim")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "email_not_verified"
+    assert UserProfile.objects.filter(firebase_uid="uid-bad-claim").count() == 0
+
+
+@pytest.mark.django_db
+def test_unverified_token_blocked_on_domain_routes_while_public_routes_work(
+    client, auth_headers_factory
+):
+    headers = auth_headers_factory(
+        uid="uid-unverified-domain",
+        email="domain@example.com",
+        email_verified=False,
+    )
+
+    coffees_res = client.get("/api/v1/coffees", **headers)
+    assert coffees_res.status_code == 403
+    assert coffees_res.json()["code"] == "email_not_verified"
+
+    brews_res = client.get("/api/v1/brews", **headers)
+    assert brews_res.status_code == 403
+    assert brews_res.json()["code"] == "email_not_verified"
+
+    assert client.get("/api/v1/meta", **headers).status_code == 200
+    assert client.get("/health").status_code == 200
+    assert UserProfile.objects.filter(firebase_uid="uid-unverified-domain").count() == 0
+
+
+@pytest.mark.django_db
+def test_existing_profile_blocked_when_token_unverified_and_reused_once_verified(
+    client, auth_headers_factory, default_group
+):
+    existing = UserProfile.objects.create(
+        firebase_uid="uid-existing-unverified",
+        email="existing@example.com",
+        display_name="Existing User",
+        default_group=default_group,
+    )
+
+    unverified_headers = auth_headers_factory(
+        uid="uid-existing-unverified",
+        email="existing@example.com",
+        email_verified=False,
+        token="token-existing-unverified",
+    )
+    blocked = client.get("/api/v1/me", **unverified_headers)
+    assert blocked.status_code == 403
+    assert blocked.json()["code"] == "email_not_verified"
+
+    existing.refresh_from_db()
+    assert existing.display_name == "Existing User"
+
+    verified_headers = auth_headers_factory(
+        uid="uid-existing-unverified",
+        email="existing@example.com",
+        email_verified=True,
+        token="token-existing-verified",
+    )
+    allowed = client.get("/api/v1/me", **verified_headers)
+    assert allowed.status_code == 200
+    assert allowed.json()["id"] == str(existing.id)
+    assert UserProfile.objects.filter(firebase_uid="uid-existing-unverified").count() == 1
+
+
+@pytest.mark.django_db
+def test_enforce_email_verification_setting_can_be_disabled(
+    client, settings, auth_headers_factory
+):
+    settings.ENFORCE_EMAIL_VERIFICATION = False
+    headers = auth_headers_factory(
+        uid="uid-verification-off",
+        email="off@example.com",
+        email_verified=False,
+    )
+
+    response = client.get("/api/v1/me", **headers)
+
+    assert response.status_code == 200
+    assert UserProfile.objects.filter(firebase_uid="uid-verification-off").count() == 1

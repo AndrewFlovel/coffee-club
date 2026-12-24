@@ -51,6 +51,7 @@ def test_configure_database_postgres_without_explicit_port(tmp_path: Path):
 def test_production_settings_proxy_and_whitenoise_storage():
     assert prod_settings.SECURE_PROXY_SSL_HEADER == ("HTTP_X_FORWARDED_PROTO", "https")
     assert prod_settings.SECURE_CONTENT_TYPE_NOSNIFF is True
+    assert prod_settings.ENFORCE_EMAIL_VERIFICATION is True
     assert (
         prod_settings.STORAGES["staticfiles"]["BACKEND"]
         == "whitenoise.storage.CompressedManifestStaticFilesStorage"

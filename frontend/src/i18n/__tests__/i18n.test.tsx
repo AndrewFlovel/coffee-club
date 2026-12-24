@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { apiClient } from "../../api/client";
@@ -73,9 +74,11 @@ describe("i18n Spanish primary / English switchable behavior", () => {
 
     const user = userEvent.setup();
     render(
-      <AppProvider>
-        <LoginPage />
-      </AppProvider>,
+      <MemoryRouter>
+        <AppProvider>
+          <LoginPage />
+        </AppProvider>
+      </MemoryRouter>,
     );
 
     expect(i18n.language).toBe("es");

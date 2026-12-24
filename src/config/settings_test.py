@@ -45,6 +45,7 @@ PASSWORD_HASHERS = [
 
 FIREBASE_PROJECT_ID = "test-firebase-project"
 GOOGLE_APPLICATION_CREDENTIALS = ""
+ENFORCE_EMAIL_VERIFICATION = True
 SUPABASE_URL = "https://test-project.supabase.co"
 SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key"
 GEMINI_API_KEY = ""

@@ -46,11 +46,28 @@
     "submitting": "Authenticating...",
     "firebaseNotConfiguredTitle": "Firebase configuration pending",
     "firebaseNotConfiguredBody": "Set VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID in your .env file to enable sign-in.",
+    "verifiedBanner": "Your email has been verified! Sign in or continue to enter the club.",
+    "verifyEmail": {
+      "badge": "Email verification",
+      "title": "Check your inbox",
+      "subtitle": "To keep the club secure, you need to verify your email address before continuing.",
+      "sentTo": "We sent a verification link to {{email}}.",
+      "checkSpamHint": "If you cannot find it, check your spam or junk folder.",
+      "continueButton": "I already verified my email",
+      "checkingButton": "Checking...",
+      "stillUnverified": "Your email is not verified yet. Click the link we sent and try again.",
+      "resendButton": "Resend verification email",
+      "resendingButton": "Resending...",
+      "resendCooldown": "Resend available in {{seconds}}s",
+      "resentSuccess": "A new verification email has been sent.",
+      "signOutButton": "Sign out"
+    },
     "errors": {
       "invalidCredential": "Incorrect email or password. Please check your credentials.",
       "emailInUse": "This email is already registered. Try signing in instead.",
       "weakPassword": "Password must be at least 6 characters long.",
       "popupClosed": "The Google sign-in window was closed before completing.",
+      "tooManyRequests": "Too many requests in a row. Please wait a moment before trying again.",
       "networkError": "Network error while reaching the authentication service.",
       "generic": "Unable to complete authentication. Please try again."
     }

@@ -1,22 +1,27 @@
 import { type FirebaseApp, getApps, initializeApp } from "firebase/app";
 import {
+  type ActionCodeSettings,
   type Auth,
   GoogleAuthProvider,
   type User,
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   updateProfile,
 } from "firebase/auth";
 
+import type { Language } from "../api/types";
+
 export interface AuthUserSummary {
   uid: string;
   email: string | null;
   displayName: string | null;
   photoURL: string | null;
+  emailVerified: boolean;
 }
 
 function isPlaceholder(value: string | undefined): boolean {
@@ -76,6 +81,16 @@ function toSummary(user: User): AuthUserSummary {
     email: user.email,
     displayName: user.displayName,
     photoURL: user.photoURL,
+    emailVerified: Boolean(user.emailVerified),
+  };
+}
+
+function buildVerificationActionSettings(): ActionCodeSettings | undefined {
+  if (typeof window === "undefined" || !window.location?.origin) {
+    return undefined;
+  }
+  return {
+    url: `${window.location.origin}/login?verified=1`,
   };
 }
 
@@ -117,6 +132,7 @@ export async function signUpWithEmail(
   email: string,
   password: string,
   displayName?: string,
+  lang: Language = "es",
 ): Promise<void> {
   const auth = getFirebaseAuth();
   if (!auth) throw new Error("Firebase not configured");
@@ -126,6 +142,25 @@ export async function signUpWithEmail(
     await updateProfile(cred.user, { displayName: cleanedName });
     await cred.user.getIdToken(true);
   }
+  auth.languageCode = lang;
+  await sendEmailVerification(cred.user, buildVerificationActionSettings());
+}
+
+export async function resendVerificationEmail(lang: Language = "es"): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!auth || !user) throw new Error("No authenticated user");
+  auth.languageCode = lang;
+  await sendEmailVerification(user, buildVerificationActionSettings());
+}
+
+export async function reloadCurrentUser(): Promise<AuthUserSummary | null> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user) return null;
+  await user.reload();
+  await user.getIdToken(true);
+  return toSummary(user);
 }
 
 export async function signOutUser(): Promise<void> {
@@ -153,6 +188,8 @@ export function mapFirebaseAuthErrorKey(err: unknown): string {
     case "auth/popup-closed-by-user":
     case "auth/cancelled-popup-request":
       return "auth.errors.popupClosed";
+    case "auth/too-many-requests":
+      return "auth.errors.tooManyRequests";
     case "auth/network-request-failed":
       return "auth.errors.networkError";
     default:

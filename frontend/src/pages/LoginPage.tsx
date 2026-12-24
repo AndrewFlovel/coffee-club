@@ -1,6 +1,7 @@
-import { AlertTriangle, Coffee, Loader2, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Coffee, Loader2, Sparkles } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { useApp } from "../contexts/AppContext";
@@ -13,7 +14,9 @@ import {
 
 export function LoginPage() {
   const { t } = useTranslation();
-  const { firebaseConfigured } = useApp();
+  const { firebaseConfigured, language } = useApp();
+  const [searchParams] = useSearchParams();
+  const showVerifiedBanner = searchParams.get("verified") === "1";
 
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [displayName, setDisplayName] = useState("");
@@ -42,7 +45,7 @@ export function LoginPage() {
       if (mode === "signin") {
         await signInWithEmail(email, password);
       } else {
-        await signUpWithEmail(email, password, displayName);
+        await signUpWithEmail(email, password, displayName, language);
       }
     } catch (err) {
       setErrorKey(mapFirebaseAuthErrorKey(err));
@@ -81,6 +84,16 @@ export function LoginPage() {
           </div>
 
           <div className="rounded-3xl border border-stone-border bg-white p-6 shadow-lg sm:p-8 lg:col-span-6">
+            {showVerifiedBanner && (
+              <div
+                role="status"
+                className="mb-5 flex items-start gap-2.5 rounded-2xl border border-sage/30 bg-sage-soft p-4 text-xs font-semibold text-sage"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p>{t("auth.verifiedBanner")}</p>
+              </div>
+            )}
+
             {!firebaseConfigured && (
               <div
                 role="alert"

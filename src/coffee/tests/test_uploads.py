@@ -116,7 +116,10 @@ def test_signed_upload_rejects_invalid_firebase_token(client, mock_firebase_auth
     )
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
+    assert response.json() == {
+        "detail": "Token de Firebase inválido o expirado",
+        "code": "invalid_firebase_token",
+    }
 
 
 @pytest.mark.django_db

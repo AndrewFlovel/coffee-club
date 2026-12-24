@@ -122,7 +122,10 @@ def test_coffee_endpoints_reject_invalid_firebase_token(client, mock_firebase_au
     response = client.get("/api/v1/coffees", HTTP_AUTHORIZATION="Bearer bad-token")
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Token de Firebase inválido o expirado"}
+    assert response.json() == {
+        "detail": "Token de Firebase inválido o expirado",
+        "code": "invalid_firebase_token",
+    }
 
     en_response = client.get(
         "/api/v1/coffees",
@@ -130,7 +133,10 @@ def test_coffee_endpoints_reject_invalid_firebase_token(client, mock_firebase_au
         HTTP_ACCEPT_LANGUAGE="en",
     )
     assert en_response.status_code == 401
-    assert en_response.json() == {"detail": "Invalid or expired Firebase token"}
+    assert en_response.json() == {
+        "detail": "Invalid or expired Firebase token",
+        "code": "invalid_firebase_token",
+    }
 
 
 @pytest.mark.django_db

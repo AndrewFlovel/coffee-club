@@ -165,6 +165,7 @@ class SignedUploadOut(Schema):
 
 class ErrorOut(Schema):
     detail: str
+    code: str | None = None
 
 
 class CoffeeIn(Schema):

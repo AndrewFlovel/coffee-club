@@ -11,9 +11,9 @@ from django.conf import settings
 from django.http import HttpRequest
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials
-from ninja.errors import HttpError
 from ninja.security import HttpBearer
 
+from coffee.errors import ApiError
 from coffee.i18n import get_error_message, translate
 from coffee.models import DEFAULT_GROUP_SLUG, Group, UserProfile
 
@@ -93,13 +93,21 @@ class FirebaseBearerAuth(HttpBearer):
     def authenticate(self, request: HttpRequest, token: str) -> UserProfile:
         token = token.strip()
         if not token:
-            raise HttpError(401, get_error_message("invalid_firebase_token", request=request))
+            raise ApiError(
+                401,
+                get_error_message("invalid_firebase_token", request=request),
+                code="invalid_firebase_token",
+            )
 
         try:
             app = get_firebase_app()
             decoded = firebase_auth.verify_id_token(token, app=app, check_revoked=True)
         except firebase_auth.CertificateFetchError as exc:
-            raise HttpError(503, get_error_message("auth_unavailable", request=request)) from exc
+            raise ApiError(
+                503,
+                get_error_message("auth_unavailable", request=request),
+                code="auth_unavailable",
+            ) from exc
         except (
             ValueError,
             firebase_auth.InvalidIdTokenError,
@@ -107,15 +115,30 @@ class FirebaseBearerAuth(HttpBearer):
             firebase_auth.RevokedIdTokenError,
             firebase_auth.UserDisabledError,
         ) as exc:
-            raise HttpError(
+            raise ApiError(
                 401,
                 get_error_message("invalid_firebase_token", request=request),
+                code="invalid_firebase_token",
             ) from exc
 
         uid = str(decoded.get("uid") or decoded.get("sub") or "").strip()
         email = str(decoded.get("email") or "").strip().lower()
         if not uid or not email:
-            raise HttpError(401, get_error_message("invalid_firebase_token", request=request))
+            raise ApiError(
+                401,
+                get_error_message("invalid_firebase_token", request=request),
+                code="invalid_firebase_token",
+            )
+
+        if (
+            getattr(settings, "ENFORCE_EMAIL_VERIFICATION", True)
+            and decoded.get("email_verified") is not True
+        ):
+            raise ApiError(
+                403,
+                get_error_message("email_not_verified", request=request),
+                code="email_not_verified",
+            )
 
         raw_picture = decoded.get("picture")
         avatar_url = (

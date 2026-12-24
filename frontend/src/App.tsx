@@ -1,6 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
 import { useApp } from "./contexts/AppContext";
@@ -11,10 +11,12 @@ import { CoffeesPage } from "./pages/CoffeesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SummaryPage } from "./pages/SummaryPage";
+import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 
 export function App() {
   const { t } = useTranslation();
-  const { authLoading, firebaseUser } = useApp();
+  const { authLoading, emailVerificationRequired, firebaseUser } = useApp();
+  const location = useLocation();
 
   if (authLoading) {
     return (
@@ -26,7 +28,24 @@ export function App() {
   }
 
   if (!firebaseUser) {
-    return <LoginPage />;
+    const loginTarget = location.search === "?verified=1" ? "/login?verified=1" : "/login";
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<Navigate to={loginTarget} replace />} />
+      </Routes>
+    );
+  }
+
+  if (emailVerificationRequired) {
+    const verifyTarget =
+      location.search === "?verified=1" ? "/verify-email?verified=1" : "/verify-email";
+    return (
+      <Routes>
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
+        <Route path="*" element={<Navigate to={verifyTarget} replace />} />
+      </Routes>
+    );
   }
 
   return (
