@@ -177,7 +177,7 @@ def test_tasting_endpoints_return_404_for_missing_or_foreign_group_brew(client, 
         firebase_uid="uid-foreign-taster",
         email="foreign.taster@example.com",
         display_name="Foreign Taster",
-        default_group=other_group,
+        active_group=other_group,
     )
     foreign_coffee = CoffeeOfTheWeek.objects.create(
         group=other_group,

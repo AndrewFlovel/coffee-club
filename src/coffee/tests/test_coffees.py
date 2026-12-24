@@ -29,7 +29,7 @@ def _create_user_and_coffee(
         firebase_uid=uid,
         email=email,
         display_name=display_name,
-        default_group=group,
+        active_group=group,
     )
     coffee = CoffeeOfTheWeek.objects.create(
         group=group,

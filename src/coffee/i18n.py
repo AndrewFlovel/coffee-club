@@ -82,6 +82,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "No perteneces al grupo solicitado.",
         "You are not a member of the requested group.",
     ),
+    "invalid_group_id_header": (
+        "El encabezado X-Group-Id debe ser un UUID válido.",
+        "The X-Group-Id header must be a valid UUID.",
+    ),
     "group_archived": (
         "Este grupo está archivado y se encuentra en modo de solo lectura.",
         "This group is archived and is in read-only mode.",

@@ -7,7 +7,14 @@ import pytest
 from django.utils import translation
 from firebase_admin import auth as firebase_auth
 
-from coffee.models import DEFAULT_GROUP_SLUG, Group
+from coffee.models import (
+    DEFAULT_GROUP_SLUG,
+    Group,
+    GroupMembership,
+    GroupRole,
+    UserProfile,
+    all_coffee_roles,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +79,10 @@ def auth_headers_factory(
         picture: str | None = None,
         email_verified: bool | None = True,
         token: str | None = None,
+        group: Group | None = None,
+        group_role: str = GroupRole.MEMBER,
+        coffee_roles: list[str] | None = None,
+        is_platform_admin: bool = False,
     ) -> dict[str, str]:
         resolved_token = token or f"token-{uid}"
         claims: dict[str, Any] = {"uid": uid, "email": email}
@@ -82,13 +93,44 @@ def auth_headers_factory(
         if picture is not None:
             claims["picture"] = picture
         mock_firebase_auth.register_token(resolved_token, claims)
+
+        if group is not None:
+            normalized_email = email.strip().lower()
+            fallback_name = name.strip() if isinstance(name, str) and name.strip() else email
+            profile, _ = UserProfile.objects.get_or_create(
+                firebase_uid=uid,
+                defaults={
+                    "email": normalized_email,
+                    "display_name": fallback_name[:150],
+                    "avatar_url": picture,
+                    "active_group": group,
+                    "is_platform_admin": is_platform_admin,
+                },
+            )
+            if is_platform_admin and not profile.is_platform_admin:
+                profile.is_platform_admin = True
+                profile.save(update_fields=["is_platform_admin", "updated_at"])
+            GroupMembership.objects.get_or_create(
+                group=group,
+                user=profile,
+                defaults={
+                    "group_role": group_role,
+                    "coffee_roles": (
+                        all_coffee_roles() if coffee_roles is None else list(coffee_roles)
+                    ),
+                },
+            )
+
         return {"HTTP_AUTHORIZATION": f"Bearer {resolved_token}"}
 
     return _make_headers
 
 
 @pytest.fixture
-def alice_headers(auth_headers_factory: Callable[..., dict[str, str]]) -> dict[str, str]:
+def alice_headers(
+    auth_headers_factory: Callable[..., dict[str, str]],
+    default_group: Group,
+) -> dict[str, str]:
     """Authenticated headers for primary test user Alice."""
     return auth_headers_factory(
         uid="uid-alice",
@@ -96,11 +138,15 @@ def alice_headers(auth_headers_factory: Callable[..., dict[str, str]]) -> dict[s
         name="Alice Roaster",
         picture="https://example.com/avatars/alice.png",
         token="token-alice",
+        group=default_group,
     )
 
 
 @pytest.fixture
-def bob_headers(auth_headers_factory: Callable[..., dict[str, str]]) -> dict[str, str]:
+def bob_headers(
+    auth_headers_factory: Callable[..., dict[str, str]],
+    default_group: Group,
+) -> dict[str, str]:
     """Authenticated headers for secondary test user Bob."""
     return auth_headers_factory(
         uid="uid-bob",
@@ -108,4 +154,5 @@ def bob_headers(auth_headers_factory: Callable[..., dict[str, str]]) -> dict[str
         name="Bob Brewer",
         picture="https://example.com/avatars/bob.png",
         token="token-bob",
+        group=default_group,
     )

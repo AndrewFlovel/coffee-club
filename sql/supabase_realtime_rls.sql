@@ -6,7 +6,7 @@
 --
 -- What this script configures:
 --   1. Private schema + SECURITY DEFINER helper resolving the authenticated
---      Firebase user's `default_group_id` via `auth.jwt() ->> 'sub'`.
+--      Firebase user's `active_group_id` via `auth.jwt() ->> 'sub'`.
 --   2. Row-Level Security (without FORCE) on all five `coffee_*` tables so
 --      Django's DB role/table owner continues bypassing RLS for ORM operations.
 --   3. Defense-in-depth privilege revocation blocking all direct PostgREST
@@ -42,7 +42,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-    SELECT profile.default_group_id
+    SELECT profile.active_group_id
     FROM public.coffee_userprofile AS profile
     WHERE profile.firebase_uid = nullif(auth.jwt() ->> 'sub', '')
     LIMIT 1;

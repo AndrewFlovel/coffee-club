@@ -78,6 +78,7 @@ from coffee.schemas import (
     UserSummaryOut,
     resolve_knowledge_tier,
 )
+from coffee.services.groups import resolve_active_membership
 from coffee.services.storage import StorageServiceError, create_signed_upload_url
 from coffee.services.tasting_agent import (
     TastingAgentError,
@@ -182,6 +183,7 @@ def update_me(request: HttpRequest, payload: UserProfileUpdateIn) -> UserProfile
 @api.post("/uploads/signed-url", response=SignedUploadOut, tags=["Uploads"])
 def create_signed_upload(request: HttpRequest, payload: SignedUploadIn) -> SignedUploadOut:
     """Generate a short-lived signed upload URL for direct Supabase Storage uploads."""
+    resolve_active_membership(request, require_active=True)
     try:
         result = create_signed_upload_url(
             bucket=payload.bucket,
@@ -206,11 +208,11 @@ def _normalize_query_text(value: str | None) -> str | None:
     return cleaned or None
 
 
-def _get_group_coffee_or_404(request: HttpRequest, coffee_id: UUID) -> CoffeeOfTheWeek:
+def _get_group_coffee_or_404(group_id: UUID, coffee_id: UUID) -> CoffeeOfTheWeek:
     return get_object_or_404(
         CoffeeOfTheWeek.objects.select_related("created_by"),
         id=coffee_id,
-        group_id=request.auth.default_group_id,
+        group_id=group_id,
     )
 
 
@@ -222,19 +224,19 @@ def _annotate_brew_rounds(queryset: QuerySet[BrewRound]) -> QuerySet[BrewRound]:
     )
 
 
-def _brew_round_queryset(request: HttpRequest) -> QuerySet[BrewRound]:
+def _brew_round_queryset(group_id: UUID) -> QuerySet[BrewRound]:
     return _annotate_brew_rounds(
-        BrewRound.objects.select_related("logged_by").filter(group_id=request.auth.default_group_id)
+        BrewRound.objects.select_related("logged_by").filter(group_id=group_id)
     )
 
 
 def _get_group_brew_or_404(
-    request: HttpRequest,
+    group_id: UUID,
     brew_id: UUID,
     *,
     with_tastings: bool = False,
 ) -> BrewRound:
-    queryset = _brew_round_queryset(request)
+    queryset = _brew_round_queryset(group_id)
     if with_tastings:
         queryset = queryset.prefetch_related(
             Prefetch(
@@ -245,19 +247,20 @@ def _get_group_brew_or_404(
     return get_object_or_404(queryset, id=brew_id)
 
 
-def _get_group_brew_with_coffee_or_404(request: HttpRequest, brew_id: UUID) -> BrewRound:
+def _get_group_brew_with_coffee_or_404(group_id: UUID, brew_id: UUID) -> BrewRound:
     return get_object_or_404(
         BrewRound.objects.select_related("coffee", "logged_by"),
         id=brew_id,
-        group_id=request.auth.default_group_id,
+        group_id=group_id,
     )
 
 
 @api.get("/coffees", response=list[CoffeeOut], tags=["Coffees"])
 def list_coffees(request: HttpRequest, is_active: bool | None = None) -> QuerySet[CoffeeOfTheWeek]:
-    """List coffees for the authenticated user's group, optionally filtered by active status."""
+    """List coffees for the authenticated user's active group."""
+    membership = resolve_active_membership(request, require_active=False)
     queryset = CoffeeOfTheWeek.objects.select_related("created_by").filter(
-        group_id=request.auth.default_group_id
+        group_id=membership.group_id
     )
     if is_active is not None:
         queryset = queryset.filter(is_active=is_active)
@@ -266,9 +269,10 @@ def list_coffees(request: HttpRequest, is_active: bool | None = None) -> QuerySe
 
 @api.post("/coffees", response={201: CoffeeOut}, tags=["Coffees"])
 def create_coffee(request: HttpRequest, payload: CoffeeIn) -> Status[CoffeeOfTheWeek]:
-    """Create a new Coffee of the Week entry in the authenticated user's group."""
+    """Create a new Coffee of the Week entry in the authenticated user's active group."""
+    membership = resolve_active_membership(request, require_active=True)
     coffee = CoffeeOfTheWeek.objects.create(
-        group=request.auth.default_group,
+        group=membership.group,
         created_by=request.auth,
         origin=payload.origin,
         roaster=payload.roaster,
@@ -291,7 +295,8 @@ def get_coffee_detail(
     to_date: date | None = None,
 ) -> CoffeeDetailOut:
     """Retrieve a coffee's details, filter facets, and user-participated brew rounds."""
-    coffee = _get_group_coffee_or_404(request, coffee_id)
+    membership = resolve_active_membership(request, require_active=False)
+    coffee = _get_group_coffee_or_404(membership.group_id, coffee_id)
     brew_count = coffee.brew_rounds.count()
 
     normalized_search = _normalize_query_text(search)
@@ -303,7 +308,7 @@ def get_coffee_detail(
     )
     base_participated = BrewRound.objects.filter(
         coffee=coffee,
-        group_id=request.auth.default_group_id,
+        group_id=membership.group_id,
     ).filter(Q(logged_by=request.auth) | Exists(tasted_by_user))
     available_methods = sorted(base_participated.values_list("method_name", flat=True).distinct())
     available_grind_sizes = sorted(
@@ -376,7 +381,8 @@ def get_coffee_detail(
 @api.patch("/coffees/{coffee_id}", response=CoffeeOut, tags=["Coffees"])
 def update_coffee(request: HttpRequest, coffee_id: UUID, payload: CoffeePatchIn) -> CoffeeOfTheWeek:
     """Partially update a coffee entry (creator only)."""
-    coffee = _get_group_coffee_or_404(request, coffee_id)
+    membership = resolve_active_membership(request, require_active=True)
+    coffee = _get_group_coffee_or_404(membership.group_id, coffee_id)
     if coffee.created_by_id != request.auth.id:
         raise HttpError(403, get_error_message("coffee_update_forbidden", request=request))
 
@@ -403,7 +409,8 @@ def update_coffee(request: HttpRequest, coffee_id: UUID, payload: CoffeePatchIn)
 @api.delete("/coffees/{coffee_id}", response={204: None, 409: ErrorOut}, tags=["Coffees"])
 def delete_coffee(request: HttpRequest, coffee_id: UUID) -> Status[None]:
     """Delete a coffee entry (creator only; returns 409 if protected by brew rounds)."""
-    coffee = _get_group_coffee_or_404(request, coffee_id)
+    membership = resolve_active_membership(request, require_active=True)
+    coffee = _get_group_coffee_or_404(membership.group_id, coffee_id)
     if coffee.created_by_id != request.auth.id:
         raise HttpError(403, get_error_message("coffee_delete_forbidden", request=request))
 
@@ -425,8 +432,9 @@ def list_brews(
     brew_date: date | None = None,
     with_milk_or_other: bool | None = None,
 ) -> QuerySet[BrewRound]:
-    """List brewing rounds for the authenticated user's group."""
-    queryset = _brew_round_queryset(request)
+    """List brewing rounds for the authenticated user's active group."""
+    membership = resolve_active_membership(request, require_active=False)
+    queryset = _brew_round_queryset(membership.group_id)
     if coffee_id is not None:
         queryset = queryset.filter(coffee_id=coffee_id)
     if brew_date is not None:
@@ -438,8 +446,9 @@ def list_brews(
 
 @api.post("/brews", response={201: BrewRoundOut}, tags=["Brews"])
 def create_brew(request: HttpRequest, payload: BrewRoundIn) -> Status[BrewRound]:
-    """Log a new brewing round for a coffee in the authenticated user's group."""
-    coffee = _get_group_coffee_or_404(request, payload.coffee_id)
+    """Log a new brewing round for a coffee in the authenticated user's active group."""
+    membership = resolve_active_membership(request, require_active=True)
+    coffee = _get_group_coffee_or_404(membership.group_id, payload.coffee_id)
     brew_round = BrewRound.objects.create(
         group=coffee.group,
         coffee=coffee,
@@ -460,13 +469,15 @@ def create_brew(request: HttpRequest, payload: BrewRoundIn) -> Status[BrewRound]
 @api.get("/brews/{brew_id}", response=BrewRoundDetailOut, tags=["Brews"])
 def get_brew_detail(request: HttpRequest, brew_id: UUID) -> BrewRound:
     """Retrieve a single brewing round and its tasting entries."""
-    return _get_group_brew_or_404(request, brew_id, with_tastings=True)
+    membership = resolve_active_membership(request, require_active=False)
+    return _get_group_brew_or_404(membership.group_id, brew_id, with_tastings=True)
 
 
 @api.patch("/brews/{brew_id}", response=BrewRoundOut, tags=["Brews"])
 def update_brew(request: HttpRequest, brew_id: UUID, payload: BrewRoundPatchIn) -> BrewRound:
     """Partially update a brewing round (logger only)."""
-    brew_round = _get_group_brew_or_404(request, brew_id)
+    membership = resolve_active_membership(request, require_active=True)
+    brew_round = _get_group_brew_or_404(membership.group_id, brew_id)
     if brew_round.logged_by_id != request.auth.id:
         raise HttpError(403, get_error_message("brew_update_forbidden", request=request))
 
@@ -509,7 +520,7 @@ def update_brew(request: HttpRequest, brew_id: UUID, payload: BrewRoundPatchIn) 
 
     changed_fields: list[str] = []
     if "coffee_id" in payload.model_fields_set and payload.coffee_id is not None:
-        coffee = _get_group_coffee_or_404(request, payload.coffee_id)
+        coffee = _get_group_coffee_or_404(membership.group_id, payload.coffee_id)
         brew_round.coffee = coffee
         changed_fields.append("coffee")
 
@@ -545,7 +556,8 @@ def update_brew(request: HttpRequest, brew_id: UUID, payload: BrewRoundPatchIn) 
 @api.delete("/brews/{brew_id}", response={204: None}, tags=["Brews"])
 def delete_brew(request: HttpRequest, brew_id: UUID) -> Status[None]:
     """Delete a brewing round (logger only)."""
-    brew_round = _get_group_brew_or_404(request, brew_id)
+    membership = resolve_active_membership(request, require_active=True)
+    brew_round = _get_group_brew_or_404(membership.group_id, brew_id)
     if brew_round.logged_by_id != request.auth.id:
         raise HttpError(403, get_error_message("brew_delete_forbidden", request=request))
 
@@ -560,7 +572,8 @@ def upsert_my_tasting(
     payload: CupTastingUpsertIn,
 ) -> CupTasting:
     """Create or update the authenticated user's combined tasting for a brew round."""
-    brew_round = _get_group_brew_or_404(request, brew_id)
+    membership = resolve_active_membership(request, require_active=True)
+    brew_round = _get_group_brew_or_404(membership.group_id, brew_id)
     tasting, _ = CupTasting.objects.update_or_create(
         brew_round=brew_round,
         taster=request.auth,
@@ -578,7 +591,8 @@ def upsert_my_tasting(
 @api.delete("/brews/{brew_id}/tastings/me", response={204: None}, tags=["Tastings"])
 def delete_my_tasting(request: HttpRequest, brew_id: UUID) -> Status[None]:
     """Delete the authenticated user's tasting entry for a brew round."""
-    brew_round = _get_group_brew_or_404(request, brew_id)
+    membership = resolve_active_membership(request, require_active=True)
+    brew_round = _get_group_brew_or_404(membership.group_id, brew_id)
     tasting = get_object_or_404(
         CupTasting,
         brew_round=brew_round,
@@ -598,7 +612,8 @@ def get_guided_tasting_questions(
     brew_id: UUID,
 ) -> TastingAgentQuestionsOut:
     """Read UserProfile.knowledge_level (0-5) via Google ADK and return 3 adaptive questions."""
-    brew_round = _get_group_brew_with_coffee_or_404(request, brew_id)
+    membership = resolve_active_membership(request, require_active=False)
+    brew_round = _get_group_brew_with_coffee_or_404(membership.group_id, brew_id)
     active_lang = resolve_request_language(request)
     context = build_taster_brew_context(
         user=request.auth,
@@ -625,7 +640,8 @@ def submit_guided_tasting(
     payload: TastingAgentSubmitIn,
 ) -> CupTasting:
     """Format tasting answers via Google ADK, validate via Pydantic, and upsert to database."""
-    brew_round = _get_group_brew_with_coffee_or_404(request, brew_id)
+    membership = resolve_active_membership(request, require_active=True)
+    brew_round = _get_group_brew_with_coffee_or_404(membership.group_id, brew_id)
     active_lang = resolve_request_language(request)
     context = build_taster_brew_context(
         user=request.auth,
@@ -666,7 +682,8 @@ def get_group_summary(
     to_date: date | None = None,
 ) -> GroupSummaryOut:
     """Return group-wide coffee consumption analytics across an optional brew_date window."""
-    group_id = request.auth.default_group_id
+    membership = resolve_active_membership(request, require_active=False)
+    group_id = membership.group_id
 
     brews_qs = BrewRound.objects.filter(group_id=group_id)
     tastings_qs = CupTasting.objects.filter(group_id=group_id, brew_round__group_id=group_id)

@@ -45,6 +45,8 @@ class GroupOut(Schema):
     id: UUID
     name: str
     slug: str
+    description: str = ""
+    is_active: bool = True
 
 
 class UserSummaryOut(Schema):
@@ -61,7 +63,8 @@ class UserProfileOut(Schema):
     avatar_url: str | None = None
     preferred_language: Language
     knowledge_level: int = Field(default=0, ge=0, le=5)
-    default_group: GroupOut
+    is_platform_admin: bool = False
+    active_group: GroupOut | None = None
     created_at: datetime
     updated_at: datetime
 

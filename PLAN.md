@@ -1,6 +1,6 @@
 # Specialty Coffee Group Tracker — Feature-by-Feature Implementation Plan
 
-**Reference Specifications:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md) (MVP v1.0) · [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md) (v2.0 — Email Verification, Group Management & RBAC)  
+**Reference Specifications:** [specs/specialty_coffee_group_tracker_technical_specification.md](./specs/specialty_coffee_group_tracker_technical_specification.md) (MVP v1.0) · [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md) (v2.0 — Email Verification, Group Management & RBAC)  
 **Target Stack:** Python 3.12+, Django 5.1+, Django Ninja, `uv`, Google ADK (`google-adk`), Supabase (PostgreSQL, Storage, Realtime), Firebase Admin SDK, Docker, GCP Cloud Run, React + TypeScript + Vite (`i18next`)  
 **Localization Strategy:** Spanish (`es`) primary/default across backend data defaults, Django Admin, API messages, Firebase email verification copy, and Web SPA, with dynamic switching to English (`en`) via `Accept-Language`, `UserProfile.preferred_language`, `/i18n/`, and the frontend language switcher.  
 **v1.x Post-MVP Baseline Note:** Includes `0008_brewround_milk_or_other.py` (`BrewRound.with_milk_or_other`, `drink_preparation`, `milk_type` / `MilkType`, and localized drink preparation presets in `GET /api/v1/meta`).
@@ -428,13 +428,13 @@ flowchart LR
 **Goal:** Introduce `GroupMembership`, `GroupInvite`, `GroupRole`, `CoffeeRole`, `UserProfile.is_platform_admin`, nullable `UserProfile.active_group`, reversible v1 → v2 backfill migrations, and `manage_roles` operator CLI.
 
 ### Tasks
-- [ ] Add `GroupRole`, `CoffeeRole`, `InviteType`, `COFFEE_ROLE_ORDER`, `default_invite_coffee_roles`, `all_coffee_roles`, `Group` fields (`description`, `is_active`, `created_by`, `updated_at`), `UserProfile.is_platform_admin`, rename `UserProfile.default_group` → nullable `active_group`, `GroupMembership`, and `GroupInvite` (with all DB constraints & indexes) in `src/coffee/models.py`.
-- [ ] Generate schema migration `0009_v2_groups_memberships_invites.py` (using `RenameField`) and reversible data migration `0010_backfill_group_memberships.py` (backfilling existing v1 users as `member` with all 3 coffee roles in their existing group).
-- [ ] Stop auto-assigning `"default-coffee-club"` in `FirebaseBearerAuth.authenticate()`; new verified users start with `active_group = None`.
-- [ ] Add `src/coffee/services/groups.py` with `resolve_active_membership(request, require_active=True)` supporting `X-Group-Id` header override vs. `active_group`, active-group auto-fallback helper, and invite code generator/normalizer (`XXXX-XXXX-XXXX`, 60-bit entropy).
-- [ ] Create `src/coffee/management/commands/manage_roles.py` for promoting/revoking `is_platform_admin` and assigning `group_role` / `coffee_roles`.
-- [ ] Register `GroupMembership`, `GroupInvite`, and updated `GroupAdmin` / `UserProfileAdmin` in `src/coffee/admin.py`.
-- [ ] Add migration, model constraint, code normalization, and context-resolution tests in `src/coffee/tests/test_models.py` and `src/coffee/tests/test_groups.py`.
+- [x] Add `GroupRole`, `CoffeeRole`, `InviteType`, `COFFEE_ROLE_ORDER`, `default_invite_coffee_roles`, `all_coffee_roles`, `Group` fields (`description`, `is_active`, `created_by`, `updated_at`), `UserProfile.is_platform_admin`, rename `UserProfile.default_group` → nullable `active_group`, `GroupMembership`, and `GroupInvite` (with all DB constraints & indexes) in `src/coffee/models.py`.
+- [x] Generate schema migration `0009_v2_groups_memberships_invites.py` (using `RenameField`) and reversible data migration `0010_backfill_group_memberships.py` (backfilling existing v1 users as `member` with all 3 coffee roles in their existing group).
+- [x] Stop auto-assigning `"default-coffee-club"` in `FirebaseBearerAuth.authenticate()`; new verified users start with `active_group = None`.
+- [x] Add `src/coffee/services/groups.py` with `resolve_active_membership(request, require_active=True)` supporting `X-Group-Id` header override vs. `active_group`, active-group auto-fallback helper, and invite code generator/normalizer (`XXXX-XXXX-XXXX`, 60-bit entropy).
+- [x] Create `src/coffee/management/commands/manage_roles.py` for promoting/revoking `is_platform_admin` and assigning `group_role` / `coffee_roles`.
+- [x] Register `GroupMembership`, `GroupInvite`, and updated `GroupAdmin` / `UserProfileAdmin` in `src/coffee/admin.py`.
+- [x] Add migration, model constraint, code normalization, and context-resolution tests in `src/coffee/tests/test_models.py` and `src/coffee/tests/test_groups.py`.
 
 ### Files Created / Updated
 - `src/coffee/{models.py, auth.py, admin.py, services/groups.py}`

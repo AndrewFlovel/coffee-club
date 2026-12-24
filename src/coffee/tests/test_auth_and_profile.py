@@ -6,12 +6,20 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.apps import apps
 from django.contrib import admin
-from django.db.models import ProtectedError
 from django.utils import translation
 from firebase_admin import auth as firebase_auth
 
 from coffee.auth import get_firebase_app, humanize_email_local_part, resolve_credentials_path
-from coffee.models import DEFAULT_GROUP_NAME, DEFAULT_GROUP_SLUG, Group, UserProfile
+from coffee.models import (
+    DEFAULT_GROUP_NAME,
+    DEFAULT_GROUP_SLUG,
+    Group,
+    GroupInvite,
+    GroupMembership,
+    GroupRole,
+    UserProfile,
+    all_coffee_roles,
+)
 
 
 @pytest.mark.django_db
@@ -57,16 +65,26 @@ def test_spanish_default_group_migration_is_idempotent_and_reversible(default_gr
 
 
 @pytest.mark.django_db
-def test_group_deletion_is_protected_when_profiles_exist(default_group):
-    UserProfile.objects.create(
-        firebase_uid="uid-protected",
-        email="protected@example.com",
-        display_name="Protected User",
-        default_group=default_group,
+def test_group_deletion_sets_active_group_null_and_cascades_membership(default_group):
+    user = UserProfile.objects.create(
+        firebase_uid="uid-set-null",
+        email="setnull@example.com",
+        display_name="Set Null User",
+        active_group=default_group,
     )
+    membership = GroupMembership.objects.create(
+        group=default_group,
+        user=user,
+        group_role=GroupRole.MEMBER,
+        coffee_roles=all_coffee_roles(),
+    )
+    membership_id = membership.id
 
-    with pytest.raises(ProtectedError):
-        default_group.delete()
+    default_group.delete()
+
+    user.refresh_from_db()
+    assert user.active_group_id is None
+    assert not GroupMembership.objects.filter(id=membership_id).exists()
 
 
 @pytest.mark.django_db
@@ -197,11 +215,9 @@ def test_first_authenticated_request_provisions_profile_with_claims(
     assert payload["avatar_url"] == "https://lh3.googleusercontent.com/a/example-avatar"
     assert payload["preferred_language"] == "es"
     assert payload["knowledge_level"] == 0
-    assert payload["default_group"] == {
-        "id": str(default_group.id),
-        "name": DEFAULT_GROUP_NAME,
-        "slug": DEFAULT_GROUP_SLUG,
-    }
+    assert payload["is_platform_admin"] is False
+    assert payload["active_group"] is None
+    assert "default_group" not in payload
     assert "created_at" in payload
     assert "updated_at" in payload
 
@@ -488,9 +504,14 @@ def test_resolve_credentials_path_handles_windows_relative_and_docker_paths(
 def test_admin_registers_group_and_user_profile():
     assert Group in admin.site._registry
     assert UserProfile in admin.site._registry
+    assert GroupMembership in admin.site._registry
+    assert GroupInvite in admin.site._registry
     profile_admin = admin.site._registry[UserProfile]
     assert "knowledge_level" in profile_admin.list_display
     assert "knowledge_level" in profile_admin.list_filter
+    assert "is_platform_admin" in profile_admin.list_display
+    assert "is_platform_admin" in profile_admin.list_filter
+    assert "active_group" in profile_admin.list_display
 
 
 def test_openapi_schema_exposes_me_endpoints_with_bearer_auth(client):
@@ -590,7 +611,7 @@ def test_existing_profile_blocked_when_token_unverified_and_reused_once_verified
         firebase_uid="uid-existing-unverified",
         email="existing@example.com",
         display_name="Existing User",
-        default_group=default_group,
+        active_group=default_group,
     )
 
     unverified_headers = auth_headers_factory(

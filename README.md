@@ -2,7 +2,7 @@
 
 Full-stack application for tracking a group's specialty coffee beans, brewing rounds ("Method of the Day"), and Google ADK-guided cup tastings. Built with a **Python 3.12+ / Django 5.1+ / Django Ninja** REST API (`uv`, `google-adk`) and a **React 19 + TypeScript + Vite + Tailwind CSS v4** Web SPA (`frontend/`, Spanish `es` primary with dynamic English `en` switching), architected for **Supabase** (PostgreSQL, Storage, Realtime), **Firebase Authentication**, **Docker**, **GCP Cloud Run** (backend), and **Vercel** (frontend SPA).
 
-- **Technical Specification (v1.0 MVP):** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md)
+- **Technical Specification (v1.0 MVP):** [specs/specialty_coffee_group_tracker_technical_specification.md](./specs/specialty_coffee_group_tracker_technical_specification.md)
 - **Technical Specification (v2.0 — Planned: Email Verification, Group Management & RBAC Role Assignment):** [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md)
 - **Implementation Plan:** [PLAN.md](./PLAN.md)
 
@@ -32,9 +32,11 @@ coffee-club/
 ├── PLAN.md
 ├── pyproject.toml
 ├── README.md
-├── specialty_coffee_group_tracker_technical_specification.md
 ├── Taskfile.yml
 ├── uv.lock
+├── specs/
+│   ├── specialty_coffee_group_tracker_technical_specification.md
+│   └── v2.0_technical_specification.md
 ├── frontend/
 │   ├── Dockerfile
 │   ├── nginx.conf.template

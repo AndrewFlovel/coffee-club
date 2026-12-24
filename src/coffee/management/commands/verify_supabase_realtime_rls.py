@@ -300,13 +300,13 @@ class Command(BaseCommand):
                     firebase_uid=f"rls-verify-user-a-{suffix}",
                     email=f"rls-a-{suffix}@example.com",
                     display_name="RLS User A",
-                    default_group=group_a,
+                    active_group=group_a,
                 )
                 user_b = UserProfile.objects.create(
                     firebase_uid=f"rls-verify-user-b-{suffix}",
                     email=f"rls-b-{suffix}@example.com",
                     display_name="RLS User B",
-                    default_group=group_b,
+                    active_group=group_b,
                 )
                 coffee_a = CoffeeOfTheWeek.objects.create(
                     group=group_a,

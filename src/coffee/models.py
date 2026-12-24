@@ -1,12 +1,14 @@
 """Django ORM models for Specialty Coffee Group Tracker."""
 
 import json
+import secrets
 import uuid
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from coffee.i18n import bilingual_lazy
 
@@ -43,6 +45,79 @@ class MilkType(models.TextChoices):
     LACTOSE_FREE = "lactose_free", bilingual_lazy("Leche deslactosada", "Lactose-free milk")
 
 
+class GroupRole(models.TextChoices):
+    """Governance role within a specific group."""
+
+    OWNER = "owner", bilingual_lazy("Propietario", "Owner")
+    ADMIN = "admin", bilingual_lazy("Administrador", "Admin")
+    MEMBER = "member", bilingual_lazy("Miembro", "Member")
+
+
+class CoffeeRole(models.TextChoices):
+    """Functional coffee-club role (multi-assignable per group)."""
+
+    COFFEE_DEALER = "coffee_dealer", bilingual_lazy("Proveedor de Café", "Coffee Dealer")
+    COFFEE_BREWER = "coffee_brewer", bilingual_lazy("Preparador / Barista", "Coffee Brewer")
+    COFFEE_TASTER = "coffee_taster", bilingual_lazy("Catador", "Coffee Taster")
+
+
+class InviteType(models.TextChoices):
+    """Invitation delivery/targeting mode (zero SMTP)."""
+
+    LINK = "link", bilingual_lazy("Enlace compartible", "Shareable Link")
+    EMAIL = "email", bilingual_lazy("Correo específico", "Targeted Email")
+
+
+COFFEE_ROLE_ORDER: tuple[str, ...] = (
+    CoffeeRole.COFFEE_DEALER.value,
+    CoffeeRole.COFFEE_BREWER.value,
+    CoffeeRole.COFFEE_TASTER.value,
+)
+VALID_COFFEE_ROLES: frozenset[str] = frozenset(COFFEE_ROLE_ORDER)
+
+INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+INVITE_CODE_RAW_LENGTH = 12
+
+
+def default_invite_coffee_roles() -> list[str]:
+    """Return the default coffee roles granted by new group invitations."""
+    return [CoffeeRole.COFFEE_TASTER.value]
+
+
+def all_coffee_roles() -> list[str]:
+    """Return all valid coffee roles in canonical order."""
+    return list(COFFEE_ROLE_ORDER)
+
+
+def normalize_coffee_roles(roles: object) -> list[str]:
+    """Validate, deduplicate, and canonically sort a list of coffee role values."""
+    if not isinstance(roles, list):
+        raise ValidationError("coffee_roles must be a list of valid coffee role values.")
+
+    invalid: list[str] = []
+    seen: set[str] = set()
+    for role in roles:
+        if not isinstance(role, str):
+            invalid.append(repr(role))
+            continue
+        cleaned = role.strip()
+        if cleaned not in VALID_COFFEE_ROLES:
+            invalid.append(cleaned)
+            continue
+        seen.add(cleaned)
+
+    if invalid:
+        raise ValidationError(f"Invalid coffee roles: {', '.join(invalid)}.")
+
+    return [role for role in COFFEE_ROLE_ORDER if role in seen]
+
+
+def generate_invite_code() -> str:
+    """Generate a 12-character unambiguous invite code formatted as XXXX-XXXX-XXXX."""
+    raw = "".join(secrets.choice(INVITE_CODE_ALPHABET) for _ in range(INVITE_CODE_RAW_LENGTH))
+    return f"{raw[0:4]}-{raw[4:8]}-{raw[8:12]}"
+
+
 def format_dose_yield_ratio(dose_grams: Decimal, yield_grams: Decimal) -> str:
     """Format yield:dose as '1:X' rounded to one decimal without trailing '.0'."""
     dose = Decimal(str(dose_grams))
@@ -65,8 +140,18 @@ class Group(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120)
-    slug = models.SlugField(unique=True)
+    slug = models.SlugField(max_length=140, unique=True)
+    description = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_by = models.ForeignKey(
+        "UserProfile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_groups",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["name"]
@@ -78,7 +163,7 @@ class Group(models.Model):
 
 
 class UserProfile(models.Model):
-    """Authenticated user profile linked to a Firebase UID and default group."""
+    """Authenticated user profile linked to a Firebase UID and active group."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     firebase_uid = models.CharField(max_length=128, unique=True, db_index=True)
@@ -94,10 +179,13 @@ class UserProfile(models.Model):
         default=0,
         validators=[MinValueValidator(0), MaxValueValidator(5)],
     )
-    default_group = models.ForeignKey(
+    is_platform_admin = models.BooleanField(default=False, db_index=True)
+    active_group = models.ForeignKey(
         Group,
-        on_delete=models.PROTECT,
-        related_name="members",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="active_users",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -115,6 +203,190 @@ class UserProfile(models.Model):
 
     def __str__(self) -> str:
         return f"{self.display_name} ({self.email})"
+
+    def save(self, *args, **kwargs) -> None:
+        if isinstance(self.email, str):
+            self.email = self.email.strip().lower()
+        super().save(*args, **kwargs)
+
+
+class GroupMembership(models.Model):
+    """Membership linking a UserProfile to a Group with governance and coffee roles."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    group = models.ForeignKey(
+        Group,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    user = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    group_role = models.CharField(
+        max_length=20,
+        choices=GroupRole.choices,
+        default=GroupRole.MEMBER,
+        db_index=True,
+    )
+    coffee_roles = models.JSONField(default=list, blank=True, encoder=UTF8JSONEncoder)
+    invited_by = models.ForeignKey(
+        UserProfile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sent_group_joins",
+    )
+    joined_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["joined_at", "id"]
+        verbose_name = bilingual_lazy("Membresía de grupo", "Group Membership")
+        verbose_name_plural = bilingual_lazy("Membresías de grupo", "Group Memberships")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["group", "user"],
+                name="unique_user_per_group",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "group"], name="idx_membership_user_group"),
+            models.Index(fields=["group", "group_role"], name="idx_membership_group_role"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} in {self.group_id} ({self.group_role})"
+
+    def save(self, *args, **kwargs) -> None:
+        self.coffee_roles = normalize_coffee_roles(self.coffee_roles)
+        super().save(*args, **kwargs)
+
+    def clean(self) -> None:
+        try:
+            self.coffee_roles = normalize_coffee_roles(self.coffee_roles)
+        except ValidationError as exc:
+            raise ValidationError({"coffee_roles": exc.messages}) from exc
+
+    def has_coffee_role(self, role: CoffeeRole | str) -> bool:
+        return str(role) in (self.coffee_roles or [])
+
+
+class GroupInvite(models.Model):
+    """Zero-SMTP group invitation supporting shareable links and targeted email invites."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    group = models.ForeignKey(
+        Group,
+        on_delete=models.CASCADE,
+        related_name="invites",
+    )
+    code = models.CharField(max_length=32, unique=True, db_index=True)
+    invite_type = models.CharField(
+        max_length=10,
+        choices=InviteType.choices,
+        default=InviteType.LINK,
+    )
+    invited_email = models.EmailField(null=True, blank=True, db_index=True)  # noqa: DJ001
+    assigned_group_role = models.CharField(
+        max_length=20,
+        choices=GroupRole.choices,
+        default=GroupRole.MEMBER,
+    )
+    assigned_coffee_roles = models.JSONField(
+        default=default_invite_coffee_roles,
+        blank=True,
+        encoder=UTF8JSONEncoder,
+    )
+    max_uses = models.PositiveIntegerField(null=True, blank=True)
+    use_count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    declined_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        UserProfile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_invites",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "id"]
+        verbose_name = bilingual_lazy("Invitación de grupo", "Group Invite")
+        verbose_name_plural = bilingual_lazy("Invitaciones de grupo", "Group Invites")
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(assigned_group_role=GroupRole.OWNER),
+                name="groupinvite_no_owner_role",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(max_uses__isnull=True) | models.Q(max_uses__gte=1),
+                name="groupinvite_valid_max_uses",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(invite_type=InviteType.EMAIL, invited_email__isnull=False)
+                    & ~models.Q(invited_email="")
+                    & models.Q(max_uses=1)
+                )
+                | models.Q(invite_type=InviteType.LINK, invited_email__isnull=True),
+                name="groupinvite_type_email_consistency",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} ({self.invite_type} -> {self.group_id})"
+
+    def save(self, *args, **kwargs) -> None:
+        if isinstance(self.invited_email, str):
+            self.invited_email = self.invited_email.strip().lower() or None
+        self.assigned_coffee_roles = normalize_coffee_roles(self.assigned_coffee_roles)
+        if not self.code:
+            self.code = generate_invite_code()
+        super().save(*args, **kwargs)
+
+    def clean(self) -> None:
+        if isinstance(self.invited_email, str):
+            self.invited_email = self.invited_email.strip().lower() or None
+
+        errors: dict[str, str | list[str]] = {}
+        try:
+            self.assigned_coffee_roles = normalize_coffee_roles(self.assigned_coffee_roles)
+        except ValidationError as exc:
+            errors["assigned_coffee_roles"] = exc.messages
+
+        if self.assigned_group_role == GroupRole.OWNER:
+            errors["assigned_group_role"] = "Owner role cannot be assigned via group invite."
+
+        if self.max_uses is not None and self.max_uses < 1:
+            errors["max_uses"] = "max_uses must be at least 1 when set."
+
+        if self.invite_type == InviteType.EMAIL:
+            if not self.invited_email:
+                errors["invited_email"] = "invited_email is required for email invites."
+            if self.max_uses != 1:
+                errors["max_uses"] = "max_uses must be 1 for email invites."
+        elif self.invite_type == InviteType.LINK:
+            if self.invited_email is not None:
+                errors["invited_email"] = "invited_email must be null for link invites."
+
+        if errors:
+            raise ValidationError(errors)
+
+    @property
+    def status(self) -> str:
+        if self.revoked_at is not None:
+            return "revoked"
+        if self.declined_at is not None:
+            return "declined"
+        if self.max_uses is not None and self.use_count >= self.max_uses:
+            return "exhausted"
+        if self.expires_at is not None and self.expires_at <= timezone.now():
+            return "expired"
+        return "active"
 
 
 class CoffeeOfTheWeek(models.Model):

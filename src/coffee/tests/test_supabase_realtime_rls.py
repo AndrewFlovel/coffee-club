@@ -52,7 +52,7 @@ class TestSupabaseRealtimeRLSSQL:
         active_sql = _strip_sql_comments(SQL_PATH.read_text(encoding="utf-8"))
         user_profile_table = UserProfile._meta.db_table
         firebase_uid_col = UserProfile._meta.get_field("firebase_uid").column
-        default_group_col = UserProfile._meta.get_field("default_group").column
+        active_group_col = UserProfile._meta.get_field("active_group").column
 
         assert "auth.uid()" not in active_sql
         assert "auth.jwt() ->> 'sub'" in active_sql
@@ -62,7 +62,7 @@ class TestSupabaseRealtimeRLSSQL:
         assert "SET search_path = ''" in active_sql
         assert f"FROM public.{user_profile_table}" in active_sql
         assert firebase_uid_col in active_sql
-        assert default_group_col in active_sql
+        assert active_group_col in active_sql
         assert (
             "GRANT EXECUTE ON FUNCTION private.coffee_current_user_group_id() TO authenticated;"
             in active_sql
@@ -407,13 +407,13 @@ class TestSyncFirebaseSupabaseClaimsCommand:
             firebase_uid="uid-alpha",
             email="alpha@example.com",
             display_name="Alpha",
-            default_group=default_group,
+            active_group=default_group,
         )
         UserProfile.objects.create(
             firebase_uid="uid-beta",
             email="beta@example.com",
             display_name="Beta",
-            default_group=default_group,
+            active_group=default_group,
         )
 
         fake_app = object()

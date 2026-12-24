@@ -301,7 +301,7 @@ def test_agent_tasting_endpoints_enforce_group_isolation_with_404(client, alice_
         firebase_uid="uid-foreign-adk",
         email="foreign.adk@example.com",
         display_name="Foreign User",
-        default_group=other_group,
+        active_group=other_group,
     )
     foreign_coffee = CoffeeOfTheWeek.objects.create(
         group=other_group,
@@ -385,7 +385,7 @@ def test_real_google_adk_sequential_agent_reads_profile_level_and_formats_3_ques
         email=f"adk.level.{knowledge_level}@example.com",
         display_name="ADK Taster",
         knowledge_level=knowledge_level,
-        default_group=default_group,
+        active_group=default_group,
     )
     coffee = CoffeeOfTheWeek.objects.create(
         group=default_group,
@@ -439,7 +439,7 @@ def test_real_google_adk_submission_pipeline_formats_validates_and_rejects_bad_l
         display_name="ADK Submitter",
         knowledge_level=4,
         preferred_language="en",
-        default_group=default_group,
+        active_group=default_group,
     )
     coffee = CoffeeOfTheWeek.objects.create(
         group=default_group,
@@ -1013,7 +1013,7 @@ def test_tasting_agent_includes_milk_and_drink_context_in_tool_and_fallback(defa
         display_name="Milk Taster",
         knowledge_level=3,
         preferred_language="es",
-        default_group=default_group,
+        active_group=default_group,
     )
     coffee = CoffeeOfTheWeek.objects.create(
         group=default_group,

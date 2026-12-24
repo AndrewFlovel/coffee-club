@@ -326,7 +326,7 @@ def test_list_brews_ordering_filters_and_group_isolation(
         firebase_uid="uid-foreign-brew",
         email="foreign.brew@example.com",
         display_name="Foreign Brewer",
-        default_group=other_group,
+        active_group=other_group,
     )
     foreign_coffee = CoffeeOfTheWeek.objects.create(
         group=other_group,

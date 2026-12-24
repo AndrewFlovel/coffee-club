@@ -15,7 +15,7 @@ from ninja.security import HttpBearer
 
 from coffee.errors import ApiError
 from coffee.i18n import get_error_message, translate
-from coffee.models import DEFAULT_GROUP_SLUG, Group, UserProfile
+from coffee.models import UserProfile
 
 _firebase_app_lock = threading.Lock()
 
@@ -147,14 +147,13 @@ class FirebaseBearerAuth(HttpBearer):
             else None
         )
 
-        default_group = Group.objects.get(slug=DEFAULT_GROUP_SLUG)
-        user_profile, _ = UserProfile.objects.select_related("default_group").get_or_create(
+        user_profile, _ = UserProfile.objects.select_related("active_group").get_or_create(
             firebase_uid=uid,
             defaults={
                 "email": email,
                 "display_name": resolve_display_name(decoded, email),
                 "avatar_url": avatar_url,
-                "default_group": default_group,
+                "active_group": None,
             },
         )
         return user_profile

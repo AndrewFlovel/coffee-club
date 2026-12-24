@@ -126,6 +126,7 @@ def test_summary_multi_user_methods_and_top_rated_coffees(
         name="Carla Barista",
         picture="https://example.com/avatars/carla.png",
         token="token-carla",
+        group=default_group,
     )
 
     coffee_a = _create_coffee(
@@ -361,7 +362,7 @@ def test_summary_isolates_foreign_group_data(client, alice_headers, default_grou
         firebase_uid="uid-foreign-summary",
         email="foreign.summary@example.com",
         display_name="Foreign User",
-        default_group=other_group,
+        active_group=other_group,
     )
     foreign_coffee = CoffeeOfTheWeek.objects.create(
         group=other_group,
@@ -409,13 +410,14 @@ def test_summary_isolates_foreign_group_data(client, alice_headers, default_grou
 
 @pytest.mark.django_db
 def test_summary_has_constant_query_count_without_n_plus_one(
-    client, alice_headers, bob_headers, auth_headers_factory
+    client, alice_headers, bob_headers, auth_headers_factory, default_group
 ):
     carla_headers = auth_headers_factory(
         uid="uid-carla-q",
         email="carla.q@example.com",
         name="Carla Q",
         token="token-carla-q",
+        group=default_group,
     )
 
     # Pre-provision Alice's profile so auth executes its steady-state query count
