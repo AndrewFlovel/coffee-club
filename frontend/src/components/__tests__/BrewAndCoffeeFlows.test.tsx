@@ -41,6 +41,15 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
         { value: "medium_fine", label: "Media-fina" },
         { value: "fine", label: "Fina" },
       ],
+      milk_types: [
+        { value: "whole", label: "Leche entera" },
+        { value: "oat", label: "Leche de avena" },
+      ],
+      drink_preparations: [
+        { label: "Capuchino", category: "milk" },
+        { label: "Latte", category: "milk" },
+        { label: "Espresso Tonic", category: "specialty" },
+      ],
       knowledge_levels: [],
     });
 
@@ -50,6 +59,10 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
       object_path: "brew-1.jpg",
       path: "brew-logs/brew-1.jpg",
     });
+
+    // Isolate the unit test from any real Supabase env vars in frontend/.env
+    vi.stubEnv("VITE_SUPABASE_URL", "");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "");
 
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -61,6 +74,9 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
       coffee_id: "coffee-1",
       brew_date: "2026-12-20",
       method_name: "Hario V60",
+      with_milk_or_other: false,
+      drink_preparation: null,
+      milk_type: null,
       grind_size: "medium_fine",
       dose_grams: 15,
       yield_grams: 232.5,
@@ -156,6 +172,8 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
         { code: "en", label: "English" },
       ],
       grind_sizes: [{ value: "medium_fine", label: "Media-fina" }],
+      milk_types: [{ value: "oat", label: "Leche de avena" }],
+      drink_preparations: [{ label: "Capuchino", category: "milk" }],
       knowledge_levels: [],
     });
 
@@ -199,6 +217,9 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
           coffee_id: "coffee-1",
           brew_date: "2026-12-16",
           method_name: "Hario V60",
+          with_milk_or_other: false,
+          drink_preparation: null,
+          milk_type: null,
           grind_size: "medium_fine",
           dose_grams: 15,
           yield_grams: 240,
@@ -253,5 +274,97 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
 
     await user.click(screen.getByRole("button", { name: "Archivar en su lugar" }));
     expect(updateCoffeeSpy).toHaveBeenCalledWith("coffee-1", { is_active: false });
+  });
+
+  it("toggles 'Con leche u otros' to pre-fill espresso defaults, choose drink & milk, and reset when toggled off", async () => {
+    vi.spyOn(apiClient, "getMeta").mockResolvedValue({
+      language: "es",
+      default_language: "es",
+      supported_languages: [
+        { code: "es", label: "Español" },
+        { code: "en", label: "English" },
+      ],
+      grind_sizes: [
+        { value: "medium_fine", label: "Media-fina" },
+        { value: "fine", label: "Fina" },
+      ],
+      milk_types: [
+        { value: "whole", label: "Leche entera" },
+        { value: "oat", label: "Leche de avena" },
+      ],
+      drink_preparations: [
+        { label: "Capuchino", category: "milk" },
+        { label: "Latte", category: "milk" },
+        { label: "Espresso Tonic", category: "specialty" },
+      ],
+      knowledge_levels: [],
+    });
+
+    const createBrewSpy = vi.spyOn(apiClient, "createBrew").mockResolvedValue({
+      id: "brew-milk-1",
+      group_id: "group-1",
+      coffee_id: "coffee-1",
+      brew_date: "2026-12-20",
+      method_name: "Espresso",
+      with_milk_or_other: true,
+      drink_preparation: "Capuchino",
+      milk_type: "oat",
+      grind_size: "fine",
+      dose_grams: 18,
+      yield_grams: 36,
+      dose_yield_ratio: "1:2",
+      brew_image_path: null,
+      logged_by: SAMPLE_COFFEE.created_by,
+      total_cups: 0,
+      tasting_count: 0,
+      average_rating: null,
+      created_at: "2026-12-20T12:00:00Z",
+      updated_at: "2026-12-20T12:00:00Z",
+    });
+
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <BrewFormModal open coffees={[SAMPLE_COFFEE]} onClose={vi.fn()} onSaved={vi.fn()} />
+      </AppProvider>,
+    );
+
+    const toggle = screen.getByRole("switch", { name: "Con leche u otros" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    // Toggle ON -> pre-fills Espresso 18g -> 36g (1:2) and shows drink/milk options
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("live-ratio-preview")).toHaveTextContent("1:2");
+    expect(screen.getByLabelText("Método base de extracción")).toHaveValue("Espresso");
+
+    // Toggle OFF -> restores filter defaults and hides drink/milk controls
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("live-ratio-preview")).toHaveTextContent("1:16");
+    expect(screen.queryByLabelText("Preparación / Bebida")).not.toBeInTheDocument();
+
+    // Toggle ON again, pick Capuchino + Leche de avena, and submit
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Capuchino" }));
+    await user.selectOptions(screen.getByLabelText(/Tipo de leche/i), "oat");
+    await user.click(screen.getByRole("button", { name: "Registrar preparación" }));
+
+    await waitFor(() => {
+      expect(createBrewSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(createBrewSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coffee_id: "coffee-1",
+        method_name: "Espresso",
+        with_milk_or_other: true,
+        drink_preparation: "Capuchino",
+        milk_type: "oat",
+        grind_size: "fine",
+        dose_grams: 18,
+        yield_grams: 36,
+      }),
+    );
   });
 });

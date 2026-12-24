@@ -4,6 +4,7 @@ import json
 import uuid
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -30,6 +31,16 @@ class GrindSize(models.TextChoices):
     MEDIUM_FINE = "medium_fine", bilingual_lazy("Media-fina", "Medium-Fine")
     FINE = "fine", bilingual_lazy("Fina", "Fine")
     EXTRA_FINE = "extra_fine", bilingual_lazy("Extra fina", "Extra Fine")
+
+
+class MilkType(models.TextChoices):
+    """Optional milk types for milk-based coffee preparations."""
+
+    WHOLE = "whole", bilingual_lazy("Leche entera", "Whole milk")
+    OAT = "oat", bilingual_lazy("Leche de avena", "Oat milk")
+    ALMOND = "almond", bilingual_lazy("Leche de almendra", "Almond milk")
+    SOY = "soy", bilingual_lazy("Leche de soya", "Soy milk")
+    LACTOSE_FREE = "lactose_free", bilingual_lazy("Leche deslactosada", "Lactose-free milk")
 
 
 def format_dose_yield_ratio(dose_grams: Decimal, yield_grams: Decimal) -> str:
@@ -154,6 +165,14 @@ class BrewRound(models.Model):
     )
     brew_date = models.DateField(db_index=True)
     method_name = models.CharField(max_length=100)
+    with_milk_or_other = models.BooleanField(default=False, db_index=True)
+    drink_preparation = models.CharField(max_length=100, blank=True, null=True)  # noqa: DJ001
+    milk_type = models.CharField(  # noqa: DJ001
+        max_length=20,
+        choices=MilkType.choices,
+        blank=True,
+        null=True,
+    )
     grind_size = models.CharField(max_length=20, choices=GrindSize.choices)
     dose_grams = models.DecimalField(
         max_digits=6,
@@ -183,15 +202,42 @@ class BrewRound(models.Model):
             models.CheckConstraint(
                 condition=models.Q(dose_grams__gt=0) & models.Q(yield_grams__gt=0),
                 name="brewround_positive_dose_and_yield",
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        with_milk_or_other=False,
+                        drink_preparation__isnull=True,
+                        milk_type__isnull=True,
+                    )
+                    | (
+                        models.Q(with_milk_or_other=True, drink_preparation__isnull=False)
+                        & ~models.Q(drink_preparation="")
+                    )
+                ),
+                name="brewround_drink_prep_matches_toggle",
+            ),
         ]
 
     def __str__(self) -> str:
+        if self.with_milk_or_other and self.drink_preparation:
+            return (
+                f"{self.brew_date} - {self.drink_preparation} "
+                f"({self.method_name}, {self.dose_yield_ratio})"
+            )
         return f"{self.brew_date} - {self.method_name} ({self.dose_yield_ratio})"
 
     def save(self, *args, **kwargs) -> None:
         if self.coffee_id:
             self.group_id = self.coffee.group_id
+
+        if isinstance(self.drink_preparation, str):
+            self.drink_preparation = self.drink_preparation.strip() or None
+        self.milk_type = self.milk_type or None
+
+        if not self.with_milk_or_other:
+            self.drink_preparation = None
+            self.milk_type = None
 
         if self.dose_grams is not None and self.yield_grams is not None:
             dose = Decimal(str(self.dose_grams))
@@ -207,6 +253,8 @@ class BrewRound(models.Model):
                 updated.add("dose_yield_ratio")
             if updated & {"coffee", "coffee_id"}:
                 updated.add("group")
+            if "with_milk_or_other" in updated:
+                updated.update({"drink_preparation", "milk_type"})
             kwargs["update_fields"] = list(updated)
 
         super().save(*args, **kwargs)
@@ -214,6 +262,27 @@ class BrewRound(models.Model):
     def clean(self) -> None:
         if self.coffee_id:
             self.group_id = self.coffee.group_id
+
+        if isinstance(self.drink_preparation, str):
+            self.drink_preparation = self.drink_preparation.strip() or None
+        self.milk_type = self.milk_type or None
+
+        errors: dict[str, str] = {}
+        if self.with_milk_or_other:
+            if not self.drink_preparation:
+                errors["drink_preparation"] = (
+                    "drink_preparation is required when with_milk_or_other is enabled"
+                )
+        else:
+            if self.drink_preparation:
+                errors["drink_preparation"] = (
+                    "drink_preparation cannot be set when with_milk_or_other is false"
+                )
+            if self.milk_type:
+                errors["milk_type"] = "milk_type cannot be set when with_milk_or_other is false"
+
+        if errors:
+            raise ValidationError(errors)
 
 
 class CupTasting(models.Model):

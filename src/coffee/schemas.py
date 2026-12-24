@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from coffee.models import GrindSize, Language
+from coffee.models import GrindSize, Language, MilkType
 from coffee.services.storage import UploadBucket, UploadContentType
 
 
@@ -27,6 +27,7 @@ def _strip_blank_to_none(value: object) -> object:
 
 
 GrindSizeQuery = Annotated[GrindSize | None, BeforeValidator(_strip_blank_to_none)]
+DrinkPreparationCategory = Literal["milk", "specialty"]
 KnowledgeTier = Literal["beginner", "intermediate", "advanced"]
 QuestionInputType = Literal["single_select", "multi_select", "open"]
 
@@ -113,6 +114,11 @@ class ChoiceOptionOut(Schema):
     label: str
 
 
+class DrinkPreparationOptionOut(Schema):
+    label: str
+    category: DrinkPreparationCategory
+
+
 class KnowledgeLevelOptionOut(Schema):
     level: int = Field(..., ge=0, le=5)
     tier: KnowledgeTier
@@ -124,6 +130,8 @@ class ApiMetaOut(Schema):
     default_language: Language
     supported_languages: list[LanguageOptionOut]
     grind_sizes: list[ChoiceOptionOut]
+    milk_types: list[ChoiceOptionOut] = Field(default_factory=list)
+    drink_preparations: list[DrinkPreparationOptionOut] = Field(default_factory=list)
     knowledge_levels: list[KnowledgeLevelOptionOut] = Field(default_factory=list)
 
 
@@ -230,6 +238,9 @@ class BrewRoundIn(Schema):
     coffee_id: UUID
     brew_date: date
     method_name: str = Field(..., min_length=1, max_length=100)
+    with_milk_or_other: bool = False
+    drink_preparation: str | None = Field(default=None, max_length=100)
+    milk_type: MilkType | None = None
     grind_size: GrindSize
     dose_grams: Decimal = Field(..., ge=Decimal("0.1"), max_digits=6, decimal_places=2)
     yield_grams: Decimal = Field(..., ge=Decimal("0.1"), max_digits=6, decimal_places=2)
@@ -243,21 +254,35 @@ class BrewRoundIn(Schema):
             raise ValueError("method_name must not be blank")
         return cleaned
 
-    @field_validator("brew_image_path")
+    @field_validator("drink_preparation", "brew_image_path")
     @classmethod
-    def validate_brew_image_path(cls, value: str | None) -> str | None:
+    def validate_optional_create_text(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("brew_image_path must not be blank")
+            raise ValueError(f"{info.field_name} must not be blank")
         return cleaned
+
+    @model_validator(mode="after")
+    def validate_milk_or_other_fields(self) -> "BrewRoundIn":
+        if self.with_milk_or_other:
+            if self.drink_preparation is None:
+                raise ValueError("drink_preparation is required when with_milk_or_other is true")
+        elif self.drink_preparation is not None or self.milk_type is not None:
+            raise ValueError(
+                "drink_preparation and milk_type cannot be set when with_milk_or_other is false"
+            )
+        return self
 
 
 class BrewRoundPatchIn(Schema):
     coffee_id: UUID | None = None
     brew_date: date | None = None
     method_name: str | None = Field(default=None, max_length=100)
+    with_milk_or_other: bool | None = None
+    drink_preparation: str | None = Field(default=None, max_length=100)
+    milk_type: MilkType | None = None
     grind_size: GrindSize | None = None
     dose_grams: Decimal | None = Field(
         default=None,
@@ -273,7 +298,7 @@ class BrewRoundPatchIn(Schema):
     )
     brew_image_path: str | None = Field(default=None, max_length=500)
 
-    @field_validator("method_name", "brew_image_path")
+    @field_validator("method_name", "drink_preparation", "brew_image_path")
     @classmethod
     def validate_optional_text(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None:
@@ -289,6 +314,7 @@ class BrewRoundPatchIn(Schema):
             "coffee_id",
             "brew_date",
             "method_name",
+            "with_milk_or_other",
             "grind_size",
             "dose_grams",
             "yield_grams",
@@ -304,6 +330,9 @@ class BrewRoundOut(Schema):
     coffee_id: UUID
     brew_date: date
     method_name: str
+    with_milk_or_other: bool = False
+    drink_preparation: str | None = None
+    milk_type: MilkType | None = None
     grind_size: GrindSize
     dose_grams: float
     yield_grams: float

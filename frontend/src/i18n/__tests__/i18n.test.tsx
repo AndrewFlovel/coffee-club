@@ -50,6 +50,18 @@ describe("i18n Spanish primary / English switchable behavior", () => {
           label: lang === "en" ? "Medium-Fine" : "Media-fina",
         },
       ],
+      milk_types: [
+        {
+          value: "oat",
+          label: lang === "en" ? "Oat milk" : "Leche de avena",
+        },
+      ],
+      drink_preparations: [
+        {
+          label: lang === "en" ? "Cappuccino" : "Capuchino",
+          category: "milk",
+        },
+      ],
       knowledge_levels: [
         {
           level: 0,

@@ -16,6 +16,7 @@ from coffee.models import (
     GrindSize,
     Group,
     Language,
+    MilkType,
     UserProfile,
     format_dose_yield_ratio,
 )
@@ -86,6 +87,108 @@ def test_bilingual_grind_size_and_model_labels_default_spanish_and_switch_to_eng
         }
         assert str(BrewRound._meta.verbose_name) == "Brewing Round"
         assert str(CoffeeOfTheWeek._meta.verbose_name) == "Coffee of the Week"
+
+
+def test_bilingual_milk_type_labels_default_spanish_and_switch_to_english():
+    assert MilkType.values == ["whole", "oat", "almond", "soy", "lactose_free"]
+    es_labels = {value: str(label) for value, label in MilkType.choices}
+    assert es_labels == {
+        "whole": "Leche entera",
+        "oat": "Leche de avena",
+        "almond": "Leche de almendra",
+        "soy": "Leche de soya",
+        "lactose_free": "Leche deslactosada",
+    }
+    with translation.override("en"):
+        en_labels = {value: str(label) for value, label in MilkType.choices}
+        assert en_labels == {
+            "whole": "Whole milk",
+            "oat": "Oat milk",
+            "almond": "Almond milk",
+            "soy": "Soy milk",
+            "lactose_free": "Lactose-free milk",
+        }
+
+
+@pytest.mark.django_db
+def test_brew_round_milk_or_other_constraints_and_toggle_off_clears_fields(default_group):
+    brewer, coffee = _seed_coffee_and_user(group=default_group)
+
+    brew = BrewRound.objects.create(
+        coffee=coffee,
+        brew_date=date(2026, 12, 16),
+        method_name="Espresso",
+        with_milk_or_other=True,
+        drink_preparation="  Capuchino  ",
+        milk_type=MilkType.OAT,
+        grind_size=GrindSize.FINE,
+        dose_grams=Decimal("18.00"),
+        yield_grams=Decimal("36.00"),
+        logged_by=brewer,
+    )
+    assert brew.drink_preparation == "Capuchino"
+    assert brew.milk_type == MilkType.OAT
+    assert brew.dose_yield_ratio == "1:2"
+    assert str(brew) == "2026-12-16 - Capuchino (Espresso, 1:2)"
+    brew.full_clean()
+
+    # Toggling off with update_fields=['with_milk_or_other'] clears drink_preparation & milk_type
+    brew.with_milk_or_other = False
+    brew.save(update_fields=["with_milk_or_other"])
+    brew.refresh_from_db()
+    assert brew.with_milk_or_other is False
+    assert brew.drink_preparation is None
+    assert brew.milk_type is None
+    assert str(brew) == "2026-12-16 - Espresso (1:2)"
+
+    # DB CheckConstraint rejects with_milk_or_other=True with null or blank drink_preparation
+    for bad_prep in (None, "", "   "):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            BrewRound.objects.create(
+                coffee=coffee,
+                brew_date=date(2026, 12, 16),
+                method_name="Espresso",
+                with_milk_or_other=True,
+                drink_preparation=bad_prep,
+                milk_type=MilkType.WHOLE,
+                grind_size=GrindSize.FINE,
+                dose_grams=Decimal("18.00"),
+                yield_grams=Decimal("36.00"),
+                logged_by=brewer,
+            )
+
+    # full_clean validates drink_preparation & milk_type consistency with toggle
+    missing_prep = BrewRound(
+        coffee=coffee,
+        brew_date=date(2026, 12, 16),
+        method_name="Espresso",
+        with_milk_or_other=True,
+        drink_preparation=None,
+        grind_size=GrindSize.FINE,
+        dose_grams=Decimal("18.00"),
+        yield_grams=Decimal("36.00"),
+        logged_by=brewer,
+    )
+    with pytest.raises(ValidationError) as missing_exc:
+        missing_prep.full_clean()
+    assert "drink_preparation" in missing_exc.value.message_dict
+
+    disallowed_fields = BrewRound(
+        coffee=coffee,
+        brew_date=date(2026, 12, 16),
+        method_name="Espresso",
+        with_milk_or_other=False,
+        drink_preparation="Latte",
+        milk_type=MilkType.OAT,
+        grind_size=GrindSize.FINE,
+        dose_grams=Decimal("18.00"),
+        yield_grams=Decimal("36.00"),
+        logged_by=brewer,
+    )
+    with pytest.raises(ValidationError) as disallowed_exc:
+        disallowed_fields.full_clean()
+    assert "drink_preparation" in disallowed_exc.value.message_dict
+    assert "milk_type" in disallowed_exc.value.message_dict
 
 
 @pytest.mark.parametrize(

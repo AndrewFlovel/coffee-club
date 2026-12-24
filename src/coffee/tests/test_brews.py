@@ -82,6 +82,16 @@ def test_meta_endpoint_defaults_to_spanish_and_switches_to_english(client):
         {"value": "fine", "label": "Fina"},
         {"value": "extra_fine", "label": "Extra fina"},
     ]
+    assert es_payload["milk_types"] == [
+        {"value": "whole", "label": "Leche entera"},
+        {"value": "oat", "label": "Leche de avena"},
+        {"value": "almond", "label": "Leche de almendra"},
+        {"value": "soy", "label": "Leche de soya"},
+        {"value": "lactose_free", "label": "Leche deslactosada"},
+    ]
+    assert {"label": "Capuchino", "category": "milk"} in es_payload["drink_preparations"]
+    assert {"label": "Latte frío", "category": "specialty"} in es_payload["drink_preparations"]
+    assert len(es_payload["drink_preparations"]) == 13
 
     en_res = client.get("/api/v1/meta", HTTP_ACCEPT_LANGUAGE="en-US,en;q=0.9")
     assert en_res.status_code == 200
@@ -96,6 +106,15 @@ def test_meta_endpoint_defaults_to_spanish_and_switches_to_english(client):
         {"value": "fine", "label": "Fine"},
         {"value": "extra_fine", "label": "Extra Fine"},
     ]
+    assert en_payload["milk_types"] == [
+        {"value": "whole", "label": "Whole milk"},
+        {"value": "oat", "label": "Oat milk"},
+        {"value": "almond", "label": "Almond milk"},
+        {"value": "soy", "label": "Soy milk"},
+        {"value": "lactose_free", "label": "Lactose-free milk"},
+    ]
+    assert {"label": "Cappuccino", "category": "milk"} in en_payload["drink_preparations"]
+    assert {"label": "Iced Latte", "category": "specialty"} in en_payload["drink_preparations"]
 
     fallback_res = client.get("/api/v1/meta", HTTP_ACCEPT_LANGUAGE="fr-FR,fr;q=0.9")
     assert fallback_res.status_code == 200
@@ -160,6 +179,9 @@ def test_create_brew_returns_201_calculates_ratio_and_preserves_image_path(
         "coffee_id",
         "brew_date",
         "method_name",
+        "with_milk_or_other",
+        "drink_preparation",
+        "milk_type",
         "grind_size",
         "dose_grams",
         "yield_grams",
@@ -176,6 +198,9 @@ def test_create_brew_returns_201_calculates_ratio_and_preserves_image_path(
     assert payload["coffee_id"] == coffee["id"]
     assert payload["brew_date"] == "2026-12-16"
     assert payload["method_name"] == "Hario V60"
+    assert payload["with_milk_or_other"] is False
+    assert payload["drink_preparation"] is None
+    assert payload["milk_type"] is None
     assert payload["grind_size"] == "medium_fine"
     assert isinstance(payload["dose_grams"], float)
     assert isinstance(payload["yield_grams"], float)
@@ -658,11 +683,147 @@ def test_openapi_schema_exposes_meta_brew_endpoints_and_i18n_schemas(client):
         "ApiMetaOut",
         "LanguageOptionOut",
         "ChoiceOptionOut",
+        "DrinkPreparationOptionOut",
         "BrewRoundIn",
         "BrewRoundPatchIn",
         "BrewRoundOut",
         "BrewRoundDetailOut",
         "GrindSize",
+        "MilkType",
         "Language",
     ):
         assert schema_name in schema["components"]["schemas"]
+
+
+@pytest.mark.django_db
+def test_milk_and_specialty_brew_crud_validation_filtering_and_search(
+    client, alice_headers
+):
+    coffee = _create_coffee(client, alice_headers)
+
+    # Create classic milk brew (Cappuccino with oat milk)
+    capuchino = _create_brew(
+        client,
+        alice_headers,
+        coffee["id"],
+        method_name="Espresso",
+        with_milk_or_other=True,
+        drink_preparation="  Capuchino  ",
+        milk_type="oat",
+        grind_size="fine",
+        dose_grams=18.0,
+        yield_grams=36.0,
+    )
+    assert capuchino["with_milk_or_other"] is True
+    assert capuchino["drink_preparation"] == "Capuchino"
+    assert capuchino["milk_type"] == "oat"
+    assert capuchino["dose_yield_ratio"] == "1:2"
+
+    # Create non-milk specialty brew (Espresso Tonic without milk)
+    tonic = _create_brew(
+        client,
+        alice_headers,
+        coffee["id"],
+        method_name="Espresso",
+        with_milk_or_other=True,
+        drink_preparation="Espresso Tonic",
+        milk_type=None,
+        grind_size="fine",
+        dose_grams=18.0,
+        yield_grams=40.0,
+    )
+    assert tonic["with_milk_or_other"] is True
+    assert tonic["drink_preparation"] == "Espresso Tonic"
+    assert tonic["milk_type"] is None
+
+    # Create standard filter brew
+    v60 = _create_brew(client, alice_headers, coffee["id"], method_name="Hario V60")
+    assert v60["with_milk_or_other"] is False
+
+    # Reject invalid combinations on POST with 422
+    for bad_overrides in (
+        {"with_milk_or_other": True, "drink_preparation": None},
+        {"with_milk_or_other": True, "drink_preparation": "   "},
+        {"with_milk_or_other": False, "drink_preparation": "Latte"},
+        {"with_milk_or_other": False, "milk_type": "oat"},
+        {"with_milk_or_other": True, "drink_preparation": "Latte", "milk_type": "coconut"},
+    ):
+        res = client.post(
+            "/api/v1/brews",
+            data={
+                "coffee_id": coffee["id"],
+                "brew_date": "2026-12-16",
+                "method_name": "Espresso",
+                "grind_size": "fine",
+                "dose_grams": 18.0,
+                "yield_grams": 36.0,
+                **bad_overrides,
+            },
+            content_type="application/json",
+            **alice_headers,
+        )
+        assert res.status_code == 422
+
+    # Filter list endpoint by with_milk_or_other
+    only_milk = client.get("/api/v1/brews?with_milk_or_other=true", **alice_headers)
+    assert only_milk.status_code == 200
+    assert {item["id"] for item in only_milk.json()} == {capuchino["id"], tonic["id"]}
+
+    only_black = client.get("/api/v1/brews?with_milk_or_other=false", **alice_headers)
+    assert only_black.status_code == 200
+    assert [item["id"] for item in only_black.json()] == [v60["id"]]
+
+    # Coffee detail ?search= matches drink_preparation
+    search_cap = client.get(
+        f"/api/v1/coffees/{coffee['id']}?search=capuchino",
+        **alice_headers,
+    )
+    assert search_cap.status_code == 200
+    assert [item["id"] for item in search_cap.json()["participated_brews"]] == [capuchino["id"]]
+
+    # PATCH validation guards (localized 422)
+    missing_prep_patch = client.patch(
+        f"/api/v1/brews/{v60['id']}",
+        data={"with_milk_or_other": True},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert missing_prep_patch.status_code == 422
+    assert "Con leche u otros" in missing_prep_patch.json()["detail"]
+
+    disallowed_patch_en = client.patch(
+        f"/api/v1/brews/{v60['id']}",
+        data={"drink_preparation": "Latte"},
+        content_type="application/json",
+        HTTP_ACCEPT_LANGUAGE="en",
+        **alice_headers,
+    )
+    assert disallowed_patch_en.status_code == 422
+    assert "with_milk_or_other is false" in disallowed_patch_en.json()["detail"]
+
+    # PATCH toggles ON, updates milk_type, then toggles OFF clearing drink_preparation/milk_type
+    toggled_on = client.patch(
+        f"/api/v1/brews/{v60['id']}",
+        data={
+            "with_milk_or_other": True,
+            "drink_preparation": "Flat White",
+            "milk_type": "whole",
+        },
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert toggled_on.status_code == 200
+    assert toggled_on.json()["with_milk_or_other"] is True
+    assert toggled_on.json()["drink_preparation"] == "Flat White"
+    assert toggled_on.json()["milk_type"] == "whole"
+
+    toggled_off = client.patch(
+        f"/api/v1/brews/{v60['id']}",
+        data={"with_milk_or_other": False},
+        content_type="application/json",
+        **alice_headers,
+    )
+    assert toggled_off.status_code == 200
+    assert toggled_off.json()["with_milk_or_other"] is False
+    assert toggled_off.json()["drink_preparation"] is None
+    assert toggled_off.json()["milk_type"] is None

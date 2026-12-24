@@ -39,6 +39,24 @@ KNOWLEDGE_LEVEL_LABELS: dict[int, tuple[str, str]] = {
     ),
 }
 
+DRINK_PREPARATION_PRESETS: tuple[tuple[str, str, str], ...] = (
+    # Classic milk drinks
+    ("Capuchino", "Cappuccino", "milk"),
+    ("Latte", "Latte", "milk"),
+    ("Macchiato", "Macchiato", "milk"),
+    ("Flat White", "Flat White", "milk"),
+    ("Cortado", "Cortado", "milk"),
+    ("Moca", "Mocha", "milk"),
+    ("Café con Leche", "Café con Leche", "milk"),
+    ("Piccolo", "Piccolo", "milk"),
+    # Iced & specialty others
+    ("Latte frío", "Iced Latte", "specialty"),
+    ("Espresso Tonic", "Espresso Tonic", "specialty"),
+    ("Affogato", "Affogato", "specialty"),
+    ("Cold Brew Tonic", "Cold Brew Tonic", "specialty"),
+    ("Americano", "Americano", "specialty"),
+)
+
 MESSAGES: dict[str, tuple[str, str]] = {
     "invalid_firebase_token": (
         "Token de Firebase inválido o expirado",
@@ -73,6 +91,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "brew_delete_forbidden": (
         "Solo quien registró esta ronda de preparación puede eliminarla",
         "Only the user who logged this brew round can delete it",
+    ),
+    "brew_drink_preparation_required": (
+        "Debes indicar el tipo de preparación cuando activas 'Con leche u otros'",
+        "drink_preparation is required when with_milk_or_other is enabled",
+    ),
+    "brew_milk_fields_not_allowed": (
+        "No puedes asignar preparación o tipo de leche sin activar 'Con leche u otros'",
+        "Cannot set drink_preparation or milk_type when with_milk_or_other is false",
     ),
     "tasting_agent_validation_failed": (
         "Los datos formateados por el agente de cata no superaron la validación",
@@ -149,3 +175,11 @@ def get_knowledge_level_label(level: int, *, lang: str | None = None) -> str:
     """Return a localized description for a 0..5 coffee knowledge level."""
     es_text, en_text = KNOWLEDGE_LEVEL_LABELS[level]
     return translate(es_text, en_text, lang=lang)
+
+
+def get_drink_preparation_presets(*, lang: str | None = None) -> list[dict[str, str]]:
+    """Return localized milk and specialty drink preparation presets."""
+    return [
+        {"label": translate(es_label, en_label, lang=lang), "category": category}
+        for es_label, en_label, category in DRINK_PREPARATION_PRESETS
+    ]

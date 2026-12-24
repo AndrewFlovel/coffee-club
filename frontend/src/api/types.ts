@@ -9,6 +9,10 @@ export type GrindSize =
   | "fine"
   | "extra_fine";
 
+export type MilkType = "whole" | "oat" | "almond" | "soy" | "lactose_free";
+
+export type DrinkPreparationCategory = "milk" | "specialty";
+
 export type KnowledgeTier = "beginner" | "intermediate" | "advanced";
 
 export type QuestionInputType = "single_select" | "multi_select" | "open";
@@ -65,6 +69,11 @@ export interface ChoiceOptionOut {
   label: string;
 }
 
+export interface DrinkPreparationOptionOut {
+  label: string;
+  category: DrinkPreparationCategory;
+}
+
 export interface KnowledgeLevelOptionOut {
   level: number;
   tier: KnowledgeTier;
@@ -76,6 +85,8 @@ export interface ApiMetaOut {
   default_language: Language;
   supported_languages: LanguageOptionOut[];
   grind_sizes: ChoiceOptionOut[];
+  milk_types: ChoiceOptionOut[];
+  drink_preparations: DrinkPreparationOptionOut[];
   knowledge_levels: KnowledgeLevelOptionOut[];
 }
 
@@ -128,6 +139,9 @@ export interface BrewRoundIn {
   coffee_id: string;
   brew_date: string;
   method_name: string;
+  with_milk_or_other?: boolean;
+  drink_preparation?: string | null;
+  milk_type?: MilkType | null;
   grind_size: GrindSize;
   dose_grams: number;
   yield_grams: number;
@@ -138,6 +152,9 @@ export interface BrewRoundPatchIn {
   coffee_id?: string;
   brew_date?: string;
   method_name?: string;
+  with_milk_or_other?: boolean;
+  drink_preparation?: string | null;
+  milk_type?: MilkType | null;
   grind_size?: GrindSize;
   dose_grams?: number;
   yield_grams?: number;
@@ -150,6 +167,9 @@ export interface BrewRoundOut {
   coffee_id: string;
   brew_date: string;
   method_name: string;
+  with_milk_or_other: boolean;
+  drink_preparation: string | null;
+  milk_type: MilkType | null;
   grind_size: GrindSize;
   dose_grams: number;
   yield_grams: number;

@@ -53,6 +53,9 @@ class BrewRoundAdmin(admin.ModelAdmin):
     list_display = (
         "brew_date",
         "method_name",
+        "with_milk_or_other",
+        "drink_preparation",
+        "milk_type",
         "grind_size",
         "dose_grams",
         "yield_grams",
@@ -62,9 +65,10 @@ class BrewRoundAdmin(admin.ModelAdmin):
         "logged_by",
         "created_at",
     )
-    list_filter = ("grind_size", "brew_date", "group")
+    list_filter = ("with_milk_or_other", "milk_type", "grind_size", "brew_date", "group")
     search_fields = (
         "method_name",
+        "drink_preparation",
         "coffee__origin",
         "coffee__roaster",
         "logged_by__display_name",

@@ -31,9 +31,11 @@ describe("Typed API client & Supabase Storage helpers", () => {
     });
 
     activeLang = "en";
-    await client.listBrews({ coffee_id: "c-1" });
+    await client.listBrews({ coffee_id: "c-1", with_milk_or_other: true });
     const [secondUrl, secondInit] = fetchMock.mock.calls[1];
-    expect(secondUrl).toBe("http://localhost:8080/api/v1/brews?coffee_id=c-1");
+    expect(secondUrl).toBe(
+      "http://localhost:8080/api/v1/brews?coffee_id=c-1&with_milk_or_other=true",
+    );
     expect(secondInit?.headers).toMatchObject({
       Authorization: "Bearer firebase-jwt-123",
       "Accept-Language": "en",

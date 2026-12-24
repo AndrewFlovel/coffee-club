@@ -14,6 +14,7 @@ import {
   type ApiMetaOut,
   type GrindSize,
   type Language,
+  type MilkType,
   type UserProfileOut,
   type UserProfileUpdateIn,
   resolveKnowledgeTier,
@@ -52,6 +53,28 @@ const FALLBACK_META: Record<Language, ApiMetaOut> = {
       { value: "fine", label: "Fina" },
       { value: "extra_fine", label: "Extra fina" },
     ],
+    milk_types: [
+      { value: "whole", label: "Leche entera" },
+      { value: "oat", label: "Leche de avena" },
+      { value: "almond", label: "Leche de almendra" },
+      { value: "soy", label: "Leche de soya" },
+      { value: "lactose_free", label: "Leche deslactosada" },
+    ],
+    drink_preparations: [
+      { label: "Capuchino", category: "milk" },
+      { label: "Latte", category: "milk" },
+      { label: "Macchiato", category: "milk" },
+      { label: "Flat White", category: "milk" },
+      { label: "Cortado", category: "milk" },
+      { label: "Moca", category: "milk" },
+      { label: "Café con Leche", category: "milk" },
+      { label: "Piccolo", category: "milk" },
+      { label: "Latte frío", category: "specialty" },
+      { label: "Espresso Tonic", category: "specialty" },
+      { label: "Affogato", category: "specialty" },
+      { label: "Cold Brew Tonic", category: "specialty" },
+      { label: "Americano", category: "specialty" },
+    ],
     knowledge_levels: [
       { level: 0, tier: "beginner", label: "Sin experiencia previa (curioso)" },
       { level: 1, tier: "beginner", label: "Principiante (disfruto el café cotidiano)" },
@@ -89,6 +112,28 @@ const FALLBACK_META: Record<Language, ApiMetaOut> = {
       { value: "fine", label: "Fine" },
       { value: "extra_fine", label: "Extra Fine" },
     ],
+    milk_types: [
+      { value: "whole", label: "Whole milk" },
+      { value: "oat", label: "Oat milk" },
+      { value: "almond", label: "Almond milk" },
+      { value: "soy", label: "Soy milk" },
+      { value: "lactose_free", label: "Lactose-free milk" },
+    ],
+    drink_preparations: [
+      { label: "Cappuccino", category: "milk" },
+      { label: "Latte", category: "milk" },
+      { label: "Macchiato", category: "milk" },
+      { label: "Flat White", category: "milk" },
+      { label: "Cortado", category: "milk" },
+      { label: "Mocha", category: "milk" },
+      { label: "Café con Leche", category: "milk" },
+      { label: "Piccolo", category: "milk" },
+      { label: "Iced Latte", category: "specialty" },
+      { label: "Espresso Tonic", category: "specialty" },
+      { label: "Affogato", category: "specialty" },
+      { label: "Cold Brew Tonic", category: "specialty" },
+      { label: "Americano", category: "specialty" },
+    ],
     knowledge_levels: [
       { level: 0, tier: "beginner", label: "No prior experience (curious)" },
       { level: 1, tier: "beginner", label: "Beginner (everyday coffee drinker)" },
@@ -117,6 +162,7 @@ export interface AppContextValue {
   setLanguage: (lang: Language) => Promise<void>;
   meta: ApiMetaOut;
   grindSizeLabel: (value: GrindSize | string) => string;
+  milkTypeLabel: (value: MilkType | string | null | undefined) => string | null;
   knowledgeLevelLabel: (level: number) => string;
   firebaseConfigured: boolean;
   authLoading: boolean;
@@ -155,6 +201,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const remoteMeta = await apiClient.getMeta(targetLang);
       setMeta({
         ...remoteMeta,
+        milk_types:
+          remoteMeta.milk_types && remoteMeta.milk_types.length > 0
+            ? remoteMeta.milk_types
+            : FALLBACK_META[targetLang].milk_types,
+        drink_preparations:
+          remoteMeta.drink_preparations && remoteMeta.drink_preparations.length > 0
+            ? remoteMeta.drink_preparations
+            : FALLBACK_META[targetLang].drink_preparations,
         knowledge_levels:
           remoteMeta.knowledge_levels.length > 0
             ? remoteMeta.knowledge_levels
@@ -271,6 +325,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [meta.grind_sizes],
   );
 
+  const milkTypeLabel = useCallback(
+    (value: MilkType | string | null | undefined) => {
+      if (!value) return null;
+      const found = meta.milk_types.find((option) => option.value === value);
+      if (found) return found.label;
+      const fallback = FALLBACK_META[language].milk_types.find((option) => option.value === value);
+      return fallback ? fallback.label : value;
+    },
+    [meta.milk_types, language],
+  );
+
   const knowledgeLevelLabel = useCallback(
     (level: number) => {
       const found = meta.knowledge_levels.find((option) => option.level === level);
@@ -291,6 +356,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLanguage,
       meta,
       grindSizeLabel,
+      milkTypeLabel,
       knowledgeLevelLabel,
       firebaseConfigured: isFirebaseConfigured(),
       authLoading,
@@ -309,6 +375,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLanguage,
       meta,
       grindSizeLabel,
+      milkTypeLabel,
       knowledgeLevelLabel,
       authLoading,
       firebaseUser,

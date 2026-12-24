@@ -77,6 +77,8 @@ describe("GuidedTastingPanel (Google ADK dynamic questions)", () => {
         { code: "en", label: "English" },
       ],
       grind_sizes: [{ value: "medium_fine", label: "Media-fina" }],
+      milk_types: [{ value: "oat", label: "Leche de avena" }],
+      drink_preparations: [{ label: "Capuchino", category: "milk" }],
       knowledge_levels: [
         { level: 3, tier: "intermediate", label: "Intermedio" },
       ],

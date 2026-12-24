@@ -14,7 +14,15 @@ from google.adk.models import BaseLlm, LlmRequest, LlmResponse
 from google.genai import types
 from pydantic import PrivateAttr
 
-from coffee.models import BrewRound, CoffeeOfTheWeek, CupTasting, GrindSize, Group, UserProfile
+from coffee.models import (
+    BrewRound,
+    CoffeeOfTheWeek,
+    CupTasting,
+    GrindSize,
+    Group,
+    MilkType,
+    UserProfile,
+)
 from coffee.schemas import TastingAgentSubmitIn
 from coffee.services.tasting_agent import (
     TastingAgentValidationError,
@@ -995,3 +1003,59 @@ def test_openapi_schema_exposes_guided_tasting_agent_endpoints(client):
         "TastingAgentSubmitIn",
     ):
         assert schema_name in schema["components"]["schemas"]
+
+
+@pytest.mark.django_db
+def test_tasting_agent_includes_milk_and_drink_context_in_tool_and_fallback(default_group):
+    user = UserProfile.objects.create(
+        firebase_uid="uid-milk-taster",
+        email="milk.taster@example.com",
+        display_name="Milk Taster",
+        knowledge_level=3,
+        preferred_language="es",
+        default_group=default_group,
+    )
+    coffee = CoffeeOfTheWeek.objects.create(
+        group=default_group,
+        origin="Antigua, Guatemala",
+        roaster="Café Local",
+        varietal_or_process="Bourbon / Lavado",
+        roast_date=date(2026, 12, 10),
+        created_by=user,
+    )
+    brew = BrewRound.objects.create(
+        coffee=coffee,
+        brew_date=date(2026, 12, 20),
+        method_name="Espresso",
+        with_milk_or_other=True,
+        drink_preparation="Capuchino",
+        milk_type=MilkType.OAT,
+        grind_size=GrindSize.FINE,
+        dose_grams=Decimal("18.00"),
+        yield_grams=Decimal("36.00"),
+        logged_by=user,
+    )
+
+    context_es = build_taster_brew_context(user=user, brew_round=brew, language="es")
+    assert context_es.with_milk_or_other is True
+    assert context_es.drink_preparation == "Capuchino"
+    assert context_es.milk_type == "oat"
+    assert context_es.milk_type_label == "Leche de avena"
+
+    fake_llm = FakeAdkTastingLlm()
+    generate_tasting_questions(context_es, model_override=fake_llm)
+    assert len(fake_llm.tool_invocations) == 1
+    tool_name, tool_payload = fake_llm.tool_invocations[0]
+    assert tool_name == "read_taster_profile_and_brew_context"
+    assert tool_payload["with_milk_or_other"] is True
+    assert tool_payload["drink_preparation"] == "Capuchino"
+    assert tool_payload["milk_type_label"] == "Leche de avena"
+
+    # Offline fallback incorporates drink & milk context in both ES and EN
+    fallback_es = generate_tasting_questions(context_es)
+    assert "Capuchino (leche de avena)" in fallback_es.questions[1].prompt
+
+    context_en = build_taster_brew_context(user=user, brew_round=brew, language="en")
+    assert context_en.milk_type_label == "Oat milk"
+    fallback_en = generate_tasting_questions(context_en)
+    assert "Capuchino (oat milk)" in fallback_en.questions[1].prompt

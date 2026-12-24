@@ -7,6 +7,7 @@ import {
   Edit3,
   Flame,
   Loader2,
+  Milk,
   Search,
   Trash2,
 } from "lucide-react";
@@ -28,7 +29,7 @@ export function CoffeeDetailPage() {
   const { coffeeId } = useParams<{ coffeeId: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { profile, language, grindSizeLabel, realtimeTicks } = useApp();
+  const { profile, language, grindSizeLabel, milkTypeLabel, realtimeTicks } = useApp();
 
   const [detail, setDetail] = useState<CoffeeDetailOut | null>(null);
   const [allCoffees, setAllCoffees] = useState<CoffeeOut[]>([]);
@@ -427,11 +428,20 @@ export function CoffeeDetailPage() {
                 className="flex flex-wrap items-center justify-between gap-4 py-3.5 transition-colors hover:bg-parchment/50"
               >
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-espresso">{brew.method_name}</span>
                     <span className="rounded-full bg-crema-soft px-2 py-0.5 text-xs font-bold tabular-nums text-roast">
                       {brew.dose_yield_ratio}
                     </span>
+                    {brew.with_milk_or_other && brew.drink_preparation && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-terracotta/25 bg-terracotta/10 px-2 py-0.5 text-xs font-semibold text-terracotta-dark">
+                        <Milk className="h-3 w-3" aria-hidden="true" />
+                        {brew.drink_preparation}
+                        {brew.milk_type && milkTypeLabel(brew.milk_type)
+                          ? ` · ${milkTypeLabel(brew.milk_type)}`
+                          : ""}
+                      </span>
+                    )}
                     <span className="text-xs text-hazelnut">
                       {grindSizeLabel(brew.grind_size)}
                     </span>

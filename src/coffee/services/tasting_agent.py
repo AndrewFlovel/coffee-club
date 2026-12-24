@@ -22,7 +22,7 @@ from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
 from coffee.i18n import get_knowledge_level_label, normalize_language
-from coffee.models import BrewRound, GrindSize, Language, UserProfile
+from coffee.models import BrewRound, GrindSize, Language, MilkType, UserProfile
 from coffee.schemas import (
     CupTastingUpsertIn,
     KnowledgeTier,
@@ -66,6 +66,10 @@ class TasterBrewContext:
     grind_size: str
     grind_size_label: str
     dose_yield_ratio: str
+    with_milk_or_other: bool = False
+    drink_preparation: str | None = None
+    milk_type: str | None = None
+    milk_type_label: str | None = None
 
     def to_state_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -133,6 +137,13 @@ def build_taster_brew_context(
         except ValueError:
             grind_label = brew_round.grind_size
 
+        milk_label: str | None = None
+        if brew_round.milk_type:
+            try:
+                milk_label = str(MilkType(brew_round.milk_type).label)
+            except ValueError:
+                milk_label = brew_round.milk_type
+
     coffee = brew_round.coffee
     return TasterBrewContext(
         user_id=user.id,
@@ -149,6 +160,10 @@ def build_taster_brew_context(
         grind_size=brew_round.grind_size,
         grind_size_label=grind_label,
         dose_yield_ratio=brew_round.dose_yield_ratio,
+        with_milk_or_other=brew_round.with_milk_or_other,
+        drink_preparation=brew_round.drink_preparation,
+        milk_type=brew_round.milk_type,
+        milk_type_label=milk_label,
     )
 
 
@@ -226,7 +241,19 @@ def _extract_structured_output(
     raise TastingAgentError(f"ADK agent did not produce structured output for '{output_key}'")
 
 
-def _tier_question_instruction(tier: KnowledgeTier, language: Language) -> str:
+def _format_drink_phrase(context: TasterBrewContext) -> str | None:
+    if not (context.with_milk_or_other and context.drink_preparation):
+        return None
+    if context.milk_type_label:
+        return f"{context.drink_preparation} ({context.milk_type_label.lower()})"
+    return context.drink_preparation
+
+
+def _tier_question_instruction(
+    tier: KnowledgeTier,
+    language: Language,
+    context: TasterBrewContext | None = None,
+) -> str:
     lang_name = "Spanish (es)" if language == Language.ES else "English (en)"
     if tier == "beginner":
         tier_rule = (
@@ -249,9 +276,21 @@ def _tier_question_instruction(tier: KnowledgeTier, language: Language) -> str:
             "sensory analysis questions (acidity/mouthfeel/extraction structure and "
             "aftertaste/terroir/overall impression) with placeholders."
         )
+
+    drink_rule = ""
+    if context is not None:
+        drink_phrase = _format_drink_phrase(context)
+        if drink_phrase:
+            drink_rule = (
+                f" This brew is a milk/specialty beverage: {drink_phrase} prepared over "
+                f"{context.method_name} ({context.dose_yield_ratio}). Tailor questions to how "
+                "the coffee integrates with the milk or mixer (sweetness, creaminess/microfoam "
+                "or refreshing balance, and how the coffee character cuts through)."
+            )
+
     return (
         f"Write every prompt, option, and placeholder strictly in {lang_name}. "
-        f"{tier_rule} Use question ids 'q1', 'q2', and 'q3'."
+        f"{tier_rule}{drink_rule} Use question ids 'q1', 'q2', and 'q3'."
     )
 
 
@@ -280,7 +319,8 @@ async def _run_adk_question_pipeline_async(
         instruction=(
             "Based on the taster profile and brew details gathered in the previous step "
             "({taster_context_summary}), generate exactly 3 cup-tasting questions matching "
-            "the schema. " + _tier_question_instruction(context.knowledge_tier, context.language)
+            "the schema. "
+            + _tier_question_instruction(context.knowledge_tier, context.language, context)
         ),
         output_schema=AgentQuestionListLLMOut,
         output_key="formatted_questions",
@@ -465,15 +505,38 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
     """Deterministic bilingual (ES/EN) 3-question templates per knowledge tier."""
     is_en = context.language == Language.EN
     tier = context.knowledge_tier
+    drink_phrase = _format_drink_phrase(context)
 
     if tier == "beginner":
         if is_en:
+            prep_context = (
+                f"served as a {drink_phrase} over {context.method_name}"
+                if drink_phrase
+                else f"brewed on {context.method_name}"
+            )
+            palate_options = (
+                [
+                    "Creamy and sweet",
+                    "Smooth with clear coffee flavor",
+                    "Rich and bold",
+                    "Refreshing and balanced",
+                    "A little too milky or bitter",
+                ]
+                if drink_phrase
+                else [
+                    "Light and smooth",
+                    "Sweet and balanced",
+                    "Rich and full-bodied",
+                    "Bright and refreshing",
+                    "Slightly bitter",
+                ]
+            )
             return [
                 {
                     "id": "q1",
                     "prompt": (
                         f"Which familiar flavors does this {context.coffee_origin} coffee "
-                        f"brewed on {context.method_name} remind you of?"
+                        f"{prep_context} remind you of?"
                     ),
                     "input_type": "multi_select",
                     "options": [
@@ -486,15 +549,13 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
                 },
                 {
                     "id": "q2",
-                    "prompt": "How does the cup feel on your palate?",
+                    "prompt": (
+                        f"How does this {drink_phrase} feel on your palate?"
+                        if drink_phrase
+                        else "How does the cup feel on your palate?"
+                    ),
                     "input_type": "single_select",
-                    "options": [
-                        "Light and smooth",
-                        "Sweet and balanced",
-                        "Rich and full-bodied",
-                        "Bright and refreshing",
-                        "Slightly bitter",
-                    ],
+                    "options": palate_options,
                 },
                 {
                     "id": "q3",
@@ -509,12 +570,34 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
                     ],
                 },
             ]
+        prep_context = (
+            f"preparado como {drink_phrase} sobre {context.method_name}"
+            if drink_phrase
+            else f"preparado en {context.method_name}"
+        )
+        palate_options = (
+            [
+                "Cremosa y dulce",
+                "Suave con buen sabor a café",
+                "Intensa y con cuerpo",
+                "Refrescante y equilibrada",
+                "Muy lechosa o un poco amarga",
+            ]
+            if drink_phrase
+            else [
+                "Suave y ligera",
+                "Dulce y equilibrada",
+                "Intensa y con cuerpo",
+                "Refrescante con toque frutal",
+                "Un poco amarga",
+            ]
+        )
         return [
             {
                 "id": "q1",
                 "prompt": (
                     f"¿Qué sabores familiares te recuerda este café de {context.coffee_origin} "
-                    f"preparado en {context.method_name}?"
+                    f"{prep_context}?"
                 ),
                 "input_type": "multi_select",
                 "options": [
@@ -527,15 +610,13 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
             },
             {
                 "id": "q2",
-                "prompt": "¿Cómo sientes la bebida en boca?",
+                "prompt": (
+                    f"¿Cómo sientes este {drink_phrase} en boca?"
+                    if drink_phrase
+                    else "¿Cómo sientes la bebida en boca?"
+                ),
                 "input_type": "single_select",
-                "options": [
-                    "Suave y ligera",
-                    "Dulce y equilibrada",
-                    "Intensa y con cuerpo",
-                    "Refrescante con toque frutal",
-                    "Un poco amarga",
-                ],
+                "options": palate_options,
             },
             {
                 "id": "q3",
@@ -553,6 +634,15 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
 
     if tier == "intermediate":
         if is_en:
+            balance_prompt = (
+                f"In this {drink_phrase} over {context.method_name} ({context.dose_yield_ratio}), "
+                "how well do the coffee and milk or mixer balance?"
+                if drink_phrase
+                else (
+                    f"In this {context.method_name} brew ({context.dose_yield_ratio}), "
+                    "how would you rate its balance and overall cup?"
+                )
+            )
             return [
                 {
                     "id": "q1",
@@ -571,10 +661,7 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
                 },
                 {
                     "id": "q2",
-                    "prompt": (
-                        f"In this {context.method_name} brew ({context.dose_yield_ratio}), "
-                        "how would you rate its balance and overall cup?"
-                    ),
+                    "prompt": balance_prompt,
                     "input_type": "single_select",
                     "options": [
                         "Exceptional: vibrant acidity, high sweetness, clean cup (5/5)",
@@ -587,16 +674,35 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
                 {
                     "id": "q3",
                     "prompt": (
-                        "In your own words, describe the aroma, how it evolves as it cools, "
-                        "or the aftertaste:"
+                        "In your own words, describe the aroma, texture/integration, or "
+                        "aftertaste:"
+                        if drink_phrase
+                        else (
+                            "In your own words, describe the aroma, how it evolves as it cools, "
+                            "or the aftertaste:"
+                        )
                     ),
                     "input_type": "open",
                     "options": [],
                     "placeholder": (
-                        "e.g. Sweet aroma upfront, juicy acidity as it cools, clean cocoa finish..."
+                        "e.g. Silky microfoam, sweet cocoa cuts through nicely, clean finish..."
+                        if drink_phrase
+                        else (
+                            "e.g. Sweet aroma upfront, juicy acidity as it cools, "
+                            "clean cocoa finish..."
+                        )
                     ),
                 },
             ]
+        balance_prompt = (
+            f"En este {drink_phrase} sobre {context.method_name} ({context.dose_yield_ratio}), "
+            "¿qué tan bien se equilibran el café y la leche o complemento?"
+            if drink_phrase
+            else (
+                f"En esta preparación {context.method_name} ({context.dose_yield_ratio}), "
+                "¿cómo calificarías el balance y la taza?"
+            )
+        )
         return [
             {
                 "id": "q1",
@@ -615,10 +721,7 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
             },
             {
                 "id": "q2",
-                "prompt": (
-                    f"En esta preparación {context.method_name} ({context.dose_yield_ratio}), "
-                    "¿cómo calificarías el balance y la taza?"
-                ),
+                "prompt": balance_prompt,
                 "input_type": "single_select",
                 "options": [
                     "Excepcional: acidez vibrante, dulzor alto y taza limpia (5/5)",
@@ -631,18 +734,40 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
             {
                 "id": "q3",
                 "prompt": (
-                    "Describe con tus palabras el aroma, la evolución al enfriar o el retrogusto:"
+                    "Describe con tus palabras el aroma, la integración/textura o el retrogusto:"
+                    if drink_phrase
+                    else (
+                        "Describe con tus palabras el aroma, la evolución al enfriar "
+                        "o el retrogusto:"
+                    )
                 ),
                 "input_type": "open",
                 "options": [],
                 "placeholder": (
-                    "Ej. Aroma dulce al inicio, acidez jugosa al enfriar y final limpio a cacao..."
+                    "Ej. Microespuma sedosa, el cacao resalta bien sobre la leche y final limpio..."
+                    if drink_phrase
+                    else (
+                        "Ej. Aroma dulce al inicio, acidez jugosa al enfriar "
+                        "y final limpio a cacao..."
+                    )
                 ),
             },
         ]
 
     # Advanced tier (levels 4-5): 1 technical SCA multi_select + 2 open sensory analysis prompts
     if is_en:
+        structure_prompt = (
+            f"Evaluate how the {context.method_name} extraction "
+            f"({context.grind_size_label.lower()} grind, {context.dose_yield_ratio} ratio) "
+            f"integrates in this {drink_phrase} "
+            "(sweetness, texture/microfoam or balance, and cut-through):"
+            if drink_phrase
+            else (
+                f"Evaluate acidity structure, mouthfeel/body, and extraction "
+                f"({context.method_name}, {context.grind_size_label.lower()} grind, "
+                f"{context.dose_yield_ratio} ratio):"
+            )
+        )
         return [
             {
                 "id": "q1",
@@ -662,11 +787,7 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
             },
             {
                 "id": "q2",
-                "prompt": (
-                    f"Evaluate acidity structure, mouthfeel/body, and extraction "
-                    f"({context.method_name}, {context.grind_size_label.lower()} grind, "
-                    f"{context.dose_yield_ratio} ratio):"
-                ),
+                "prompt": structure_prompt,
                 "input_type": "open",
                 "options": [],
                 "placeholder": (
@@ -688,6 +809,17 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
                 ),
             },
         ]
+    structure_prompt = (
+        f"Evalúa cómo se integra la extracción {context.method_name} "
+        f"(molienda {context.grind_size_label.lower()}, ratio {context.dose_yield_ratio}) en este "
+        f"{drink_phrase} (dulzor, textura/microespuma o balance y presencia del café):"
+        if drink_phrase
+        else (
+            f"Evalúa estructura de acidez, textura/cuerpo y extracción "
+            f"({context.method_name}, molienda {context.grind_size_label.lower()}, "
+            f"ratio {context.dose_yield_ratio}):"
+        )
+    )
     return [
         {
             "id": "q1",
@@ -707,11 +839,7 @@ def _fallback_questions(context: TasterBrewContext) -> list[dict[str, Any]]:
         },
         {
             "id": "q2",
-            "prompt": (
-                f"Evalúa estructura de acidez, textura/cuerpo y extracción "
-                f"({context.method_name}, molienda {context.grind_size_label.lower()}, "
-                f"ratio {context.dose_yield_ratio}):"
-            ),
+            "prompt": structure_prompt,
             "input_type": "open",
             "options": [],
             "placeholder": (

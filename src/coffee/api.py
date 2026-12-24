@@ -29,6 +29,7 @@ from coffee.i18n import (
     DEFAULT_LANGUAGE,
     LANGUAGE_LABELS,
     SUPPORTED_LANGUAGES,
+    get_drink_preparation_presets,
     get_error_message,
     get_knowledge_level_label,
     resolve_request_language,
@@ -39,6 +40,7 @@ from coffee.models import (
     CupTasting,
     GrindSize,
     Language,
+    MilkType,
     UserProfile,
 )
 from coffee.schemas import (
@@ -57,6 +59,7 @@ from coffee.schemas import (
     CoffeePatchIn,
     CupTastingOut,
     CupTastingUpsertIn,
+    DrinkPreparationOptionOut,
     ErrorOut,
     GrindSizeQuery,
     GroupSummaryOut,
@@ -99,6 +102,14 @@ def get_api_meta(request: HttpRequest) -> ApiMetaOut:
         grind_sizes = [
             ChoiceOptionOut(value=value, label=str(label)) for value, label in GrindSize.choices
         ]
+        milk_types = [
+            ChoiceOptionOut(value=value, label=str(label)) for value, label in MilkType.choices
+        ]
+
+    drink_preparations = [
+        DrinkPreparationOptionOut(**item)
+        for item in get_drink_preparation_presets(lang=active_lang)
+    ]
 
     knowledge_levels = [
         KnowledgeLevelOptionOut(
@@ -117,6 +128,8 @@ def get_api_meta(request: HttpRequest) -> ApiMetaOut:
             for code in SUPPORTED_LANGUAGES
         ],
         grind_sizes=grind_sizes,
+        milk_types=milk_types,
+        drink_preparations=drink_preparations,
         knowledge_levels=knowledge_levels,
     )
 
@@ -298,7 +311,9 @@ def get_coffee_detail(
             Q(flavor_notes__icontains=normalized_search) | Q(comments__icontains=normalized_search)
         )
         filtered = filtered.filter(
-            Q(method_name__icontains=normalized_search) | Exists(matching_tastings)
+            Q(method_name__icontains=normalized_search)
+            | Q(drink_preparation__icontains=normalized_search)
+            | Exists(matching_tastings)
         )
     if normalized_method is not None:
         filtered = filtered.filter(method_name__iexact=normalized_method)
@@ -397,6 +412,7 @@ def list_brews(
     request: HttpRequest,
     coffee_id: UUID | None = None,
     brew_date: date | None = None,
+    with_milk_or_other: bool | None = None,
 ) -> QuerySet[BrewRound]:
     """List brewing rounds for the authenticated user's group."""
     queryset = _brew_round_queryset(request)
@@ -404,6 +420,8 @@ def list_brews(
         queryset = queryset.filter(coffee_id=coffee_id)
     if brew_date is not None:
         queryset = queryset.filter(brew_date=brew_date)
+    if with_milk_or_other is not None:
+        queryset = queryset.filter(with_milk_or_other=with_milk_or_other)
     return queryset.order_by("-brew_date", "-created_at")
 
 
@@ -416,6 +434,9 @@ def create_brew(request: HttpRequest, payload: BrewRoundIn) -> Status[BrewRound]
         coffee=coffee,
         brew_date=payload.brew_date,
         method_name=payload.method_name,
+        with_milk_or_other=payload.with_milk_or_other,
+        drink_preparation=payload.drink_preparation,
+        milk_type=payload.milk_type,
         grind_size=payload.grind_size,
         dose_grams=payload.dose_grams,
         yield_grams=payload.yield_grams,
@@ -438,6 +459,43 @@ def update_brew(request: HttpRequest, brew_id: UUID, payload: BrewRoundPatchIn) 
     if brew_round.logged_by_id != request.auth.id:
         raise HttpError(403, get_error_message("brew_update_forbidden", request=request))
 
+    target_with_milk = (
+        payload.with_milk_or_other
+        if "with_milk_or_other" in payload.model_fields_set
+        and payload.with_milk_or_other is not None
+        else brew_round.with_milk_or_other
+    )
+    explicit_drink_prep_set = (
+        "drink_preparation" in payload.model_fields_set and payload.drink_preparation is not None
+    )
+    explicit_milk_type_set = (
+        "milk_type" in payload.model_fields_set and payload.milk_type is not None
+    )
+    if not target_with_milk and (explicit_drink_prep_set or explicit_milk_type_set):
+        raise HttpError(422, get_error_message("brew_milk_fields_not_allowed", request=request))
+
+    target_drink_prep = (
+        None
+        if not target_with_milk
+        else (
+            payload.drink_preparation
+            if "drink_preparation" in payload.model_fields_set
+            else brew_round.drink_preparation
+        )
+    )
+    target_milk_type = (
+        None
+        if not target_with_milk
+        else (
+            payload.milk_type if "milk_type" in payload.model_fields_set else brew_round.milk_type
+        )
+    )
+    if target_with_milk and not target_drink_prep:
+        raise HttpError(
+            422,
+            get_error_message("brew_drink_preparation_required", request=request),
+        )
+
     changed_fields: list[str] = []
     if "coffee_id" in payload.model_fields_set and payload.coffee_id is not None:
         coffee = _get_group_coffee_or_404(request, payload.coffee_id)
@@ -457,8 +515,18 @@ def update_brew(request: HttpRequest, brew_id: UUID, payload: BrewRoundPatchIn) 
             setattr(brew_round, field_name, getattr(payload, field_name))
             changed_fields.append(field_name)
 
+    if (
+        "with_milk_or_other" in payload.model_fields_set
+        or "drink_preparation" in payload.model_fields_set
+        or "milk_type" in payload.model_fields_set
+    ):
+        brew_round.with_milk_or_other = target_with_milk
+        brew_round.drink_preparation = target_drink_prep
+        brew_round.milk_type = target_milk_type
+        changed_fields.extend(["with_milk_or_other", "drink_preparation", "milk_type"])
+
     if changed_fields:
-        brew_round.save(update_fields=[*changed_fields, "updated_at"])
+        brew_round.save(update_fields=[*dict.fromkeys(changed_fields), "updated_at"])
 
     return brew_round
 

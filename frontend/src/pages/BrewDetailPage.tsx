@@ -5,6 +5,7 @@ import {
   CupSoda,
   Edit3,
   Loader2,
+  Milk,
   Scale,
   Trash2,
 } from "lucide-react";
@@ -26,7 +27,7 @@ export function BrewDetailPage() {
   const { brewId } = useParams<{ brewId: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { profile, language, grindSizeLabel, realtimeTicks } = useApp();
+  const { profile, language, grindSizeLabel, milkTypeLabel, realtimeTicks } = useApp();
 
   const [brew, setBrew] = useState<BrewRoundDetailOut | null>(null);
   const [coffees, setCoffees] = useState<CoffeeOut[]>([]);
@@ -135,6 +136,17 @@ export function BrewDetailPage() {
                 <Scale className="h-4 w-4 text-terracotta" aria-hidden="true" />
                 {brew.dose_yield_ratio}
               </span>
+              {brew.with_milk_or_other && brew.drink_preparation && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-terracotta/25 bg-terracotta/10 px-3 py-1 text-xs font-bold text-terracotta-dark">
+                  <Milk className="h-3.5 w-3.5" aria-hidden="true" />
+                  {brew.drink_preparation}
+                </span>
+              )}
+              {brew.with_milk_or_other && brew.milk_type && milkTypeLabel(brew.milk_type) && (
+                <span className="rounded-full border border-stone-border bg-parchment px-2.5 py-1 text-xs font-semibold text-roast">
+                  {milkTypeLabel(brew.milk_type)}
+                </span>
+              )}
             </div>
 
             {coffee && (

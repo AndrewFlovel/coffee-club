@@ -235,7 +235,11 @@ export function createApiClient(options: ApiClientOptions = {}) {
       });
     },
 
-    listBrews(params?: { coffee_id?: string; brew_date?: string }): Promise<BrewRoundOut[]> {
+    listBrews(params?: {
+      coffee_id?: string;
+      brew_date?: string;
+      with_milk_or_other?: boolean;
+    }): Promise<BrewRoundOut[]> {
       return request<BrewRoundOut[]>("/brews", { query: params });
     },
 

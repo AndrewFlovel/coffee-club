@@ -1,4 +1,4 @@
-import { Calendar, CupSoda, Flame, Loader2, Plus } from "lucide-react";
+import { Calendar, CupSoda, Flame, Loader2, Milk, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -14,12 +14,13 @@ import { formatDate, formatNumber } from "../utils/format";
 
 export function BrewsPage() {
   const { t } = useTranslation();
-  const { language, grindSizeLabel, realtimeTicks } = useApp();
+  const { language, grindSizeLabel, milkTypeLabel, realtimeTicks } = useApp();
 
   const [brews, setBrews] = useState<BrewRoundOut[]>([]);
   const [coffees, setCoffees] = useState<CoffeeOut[]>([]);
   const [coffeeFilter, setCoffeeFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
+  const [milkFilter, setMilkFilter] = useState<"all" | "black" | "milk">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -32,6 +33,7 @@ export function BrewsPage() {
         apiClient.listBrews({
           coffee_id: coffeeFilter || undefined,
           brew_date: dateFilter || undefined,
+          with_milk_or_other: milkFilter === "all" ? undefined : milkFilter === "milk",
         }),
         apiClient.listCoffees(),
       ]);
@@ -42,7 +44,7 @@ export function BrewsPage() {
     } finally {
       setLoading(false);
     }
-  }, [coffeeFilter, dateFilter]);
+  }, [coffeeFilter, dateFilter, milkFilter]);
 
   useEffect(() => {
     void loadData();
@@ -61,7 +63,7 @@ export function BrewsPage() {
     return map;
   }, [coffees]);
 
-  const hasFilters = Boolean(coffeeFilter || dateFilter);
+  const hasFilters = Boolean(coffeeFilter || dateFilter || milkFilter !== "all");
 
   return (
     <div className="space-y-6">
@@ -106,12 +108,36 @@ export function BrewsPage() {
           className="rounded-xl border border-stone-border bg-parchment/40 px-3 py-2 text-xs font-medium text-espresso focus:border-terracotta focus:bg-white focus:outline-none"
         />
 
+        <div className="inline-flex rounded-xl border border-stone-border bg-parchment/50 p-0.5">
+          {(
+            [
+              ["all", "brews.filterAll"],
+              ["black", "brews.filterBlack"],
+              ["milk", "brews.filterMilkOrOther"],
+            ] as const
+          ).map(([key, labelKey]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setMilkFilter(key)}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                milkFilter === key
+                  ? "bg-espresso text-parchment shadow-2xs"
+                  : "text-hazelnut hover:text-espresso"
+              }`}
+            >
+              {t(labelKey)}
+            </button>
+          ))}
+        </div>
+
         {hasFilters && (
           <button
             type="button"
             onClick={() => {
               setCoffeeFilter("");
               setDateFilter("");
+              setMilkFilter("all");
             }}
             className="cursor-pointer text-xs font-semibold text-terracotta hover:underline"
           >
@@ -161,6 +187,15 @@ export function BrewsPage() {
                         <span className="rounded-full border border-crema/35 bg-crema-soft px-2.5 py-0.5 text-xs font-extrabold tabular-nums text-roast">
                           {brew.dose_yield_ratio}
                         </span>
+                        {brew.with_milk_or_other && brew.drink_preparation && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-terracotta/25 bg-terracotta/10 px-2.5 py-0.5 text-xs font-semibold text-terracotta-dark">
+                            <Milk className="h-3 w-3" aria-hidden="true" />
+                            {brew.drink_preparation}
+                            {brew.milk_type && milkTypeLabel(brew.milk_type)
+                              ? ` · ${milkTypeLabel(brew.milk_type)}`
+                              : ""}
+                          </span>
+                        )}
                       </div>
                       {coffee && (
                         <p className="mt-1 text-xs font-semibold text-hazelnut">
