@@ -2,7 +2,8 @@
 
 Full-stack application for tracking a group's specialty coffee beans, brewing rounds ("Method of the Day"), and Google ADK-guided cup tastings. Built with a **Python 3.12+ / Django 5.1+ / Django Ninja** REST API (`uv`, `google-adk`) and a **React 19 + TypeScript + Vite + Tailwind CSS v4** Web SPA (`frontend/`, Spanish `es` primary with dynamic English `en` switching), architected for **Supabase** (PostgreSQL, Storage, Realtime), **Firebase Authentication**, **Docker**, **GCP Cloud Run** (backend), and **Vercel** (frontend SPA).
 
-- **Technical Specification:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md)
+- **Technical Specification (v1.0 MVP):** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md)
+- **Technical Specification (v2.0 — Planned: Email Verification, Group Management & RBAC Role Assignment):** [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md)
 - **Implementation Plan:** [PLAN.md](./PLAN.md)
 
 ---
@@ -664,3 +665,4 @@ Development follows vertical slices tracked in [PLAN.md](./PLAN.md):
 - **Phase 9 (Complete — cloud deploy deferred until Supabase/Firebase setup):** Multi-stage Dockerfile, `docker-compose.yml`, Supavisor/WhiteNoise/proxy hardening, GCP Cloud Run docs & MVP QA
 - **Phase 10 (Complete):** Google ADK Guided Cup Tasting Agent (`UserProfile.knowledge_level` `0–5`, `/api/v1/brews/{brew_id}/tastings/agent/*`)
 - **Phase 11 (Complete):** Web Frontend SPA (`frontend/`, React + TypeScript + Vite + Tailwind CSS v4 + `i18next`, `es` primary / `en` switchable)
+- **v2.0 Phases 12–17 (Planned):** Email verification enforcement (Firebase native link), multi-group management & zero-SMTP invitations, two-dimensional RBAC (`GroupRole` × `CoffeeRole`), multi-group Supabase RLS & Web SPA v2.0 — see [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md) and [PLAN.md](./PLAN.md)

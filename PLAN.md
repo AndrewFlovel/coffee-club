@@ -1,8 +1,9 @@
 # Specialty Coffee Group Tracker — Feature-by-Feature Implementation Plan
 
-**Reference Specification:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md) (MVP v1.0)  
+**Reference Specifications:** [specialty_coffee_group_tracker_technical_specification.md](./specialty_coffee_group_tracker_technical_specification.md) (MVP v1.0) · [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md) (v2.0 — Email Verification, Group Management & RBAC)  
 **Target Stack:** Python 3.12+, Django 5.1+, Django Ninja, `uv`, Google ADK (`google-adk`), Supabase (PostgreSQL, Storage, Realtime), Firebase Admin SDK, Docker, GCP Cloud Run, React + TypeScript + Vite (`i18next`)  
-**Localization Strategy:** Spanish (`es`) primary/default across backend data defaults, Django Admin, API messages, and Web SPA, with dynamic switching to English (`en`) via `Accept-Language`, `UserProfile.preferred_language`, `/i18n/`, and the frontend language switcher.
+**Localization Strategy:** Spanish (`es`) primary/default across backend data defaults, Django Admin, API messages, Firebase email verification copy, and Web SPA, with dynamic switching to English (`en`) via `Accept-Language`, `UserProfile.preferred_language`, `/i18n/`, and the frontend language switcher.  
+**v1.x Post-MVP Baseline Note:** Includes `0008_brewround_milk_or_other.py` (`BrewRound.with_milk_or_other`, `drink_preparation`, `milk_type` / `MilkType`, and localized drink preparation presets in `GET /api/v1/meta`).
 
 ---
 
@@ -366,3 +367,172 @@ flowchart LR
 - App launches in Spanish (`es`) by default with zero untranslated keys.
 - Toggling the ES/EN switcher immediately translates UI copy, `GrindSize` labels, date/number formatting, and backend API error messages, and persists `preferred_language` on `UserProfile`.
 - End-to-end flows (sign in, upload image, create coffee, log brew, submit tasting, view live updates & summary) work in both `es` and `en`.
+
+---
+
+## Version 2.0 Roadmap — Email Verification, Multi-Group Management & RBAC
+
+**Reference Specification:** [specs/v2.0_technical_specification.md](./specs/v2.0_technical_specification.md) (v2.0.0)
+
+Version 2.0 is delivered in six vertical slices (Phases 12–17), keeping existing `/api/v1/*` domain routes backward compatible via `active_group` / `X-Group-Id` resolution and avoiding any external SMTP dependency.
+
+```mermaid
+flowchart LR
+    P12["Phase 12: Email Verification"] --> P13["Phase 13: Multi-Group Data Model"]
+    P13 --> P14["Phase 14: Groups, Platform Admin & Invites"]
+    P14 --> P15["Phase 15: Two-Dimensional RBAC"]
+    P13 --> P16["Phase 16: Multi-Group Supabase RLS"]
+    P15 --> P17["Phase 17: Web Frontend SPA v2.0"]
+    P16 --> P17
+```
+
+### v2.0 Phase Overview
+
+| Phase | Feature / Deliverable | Key Endpoints & Artifacts |
+| :--- | :--- | :--- |
+| **Phase 12** | Email Verification Enforcement (Firebase Native) | `ErrorOut.code`, `ApiError`, `ENFORCE_EMAIL_VERIFICATION`, `VerifyEmailPage` |
+| **Phase 13** | Multi-Group Data Model, Migrations & Context | `GroupMembership`, `GroupInvite`, `GroupRole`, `CoffeeRole`, migrations `0009`–`0010`, `manage_roles` CLI, `active_group` / `X-Group-Id` |
+| **Phase 14** | Group Management, Platform Admin & Invitations | `/api/v1/groups/*`, `/api/v1/invites/*`, `/api/v1/admin/groups/*`, `GET /api/v1/meta` role labels |
+| **Phase 15** | Two-Dimensional RBAC Enforcement & Moderation | `GroupRole` × `CoffeeRole` guards across `/coffees`, `/brews`, `/tastings`, `/uploads`, `DELETE /brews/{id}/tastings/{tasting_id}` |
+| **Phase 16** | Multi-Group Supabase RLS & Realtime Upgrade | `private.coffee_user_is_group_member(uuid)`, updated `sql/supabase_realtime_rls.sql`, `verify_supabase_realtime_rls` |
+| **Phase 17** | Web Frontend SPA v2.0 (`es` / `en`) | `OnboardingPage`, `JoinInvitePage`, `GroupSwitcher`, `GroupManagementPage`, `PlatformAdminGroupsPage`, role-gated domain UI, Vitest |
+
+---
+
+## Phase 12 — v2.0: Email Verification Enforcement (`REQ-AUTH-01` .. `REQ-AUTH-07`)
+
+**Goal:** Require verified email addresses on email/password accounts using Firebase's native `sendEmailVerification` link and enforce `email_verified=true` on the backend before provisioning `UserProfile`, with zero SMTP infrastructure.
+
+### Tasks
+- [ ] Add `ApiError(status_code, message, code)` exception, `@api.exception_handler(ApiError)`, and `code: str | None = None` on `ErrorOut` in `src/coffee/schemas.py` / `src/coffee/api.py`.
+- [ ] Add `ENFORCE_EMAIL_VERIFICATION` env setting (default `True`) in `src/config/settings.py`, `src/config/settings_test.py`, and `.env.example`.
+- [ ] Update `FirebaseBearerAuth.authenticate()` in `src/coffee/auth.py` to enforce `decoded.get("email_verified") is True` BEFORE `UserProfile.objects.get_or_create(...)`, raising `403` with `code="email_not_verified"` and localized `es`/`en` message.
+- [ ] Update `src/coffee/i18n.py` with bilingual `email_not_verified` copy (and prepare v2.0 error codes).
+- [ ] Update `frontend/src/lib/firebase.ts` (`emailVerified` on `AuthUserSummary`, `auth.languageCode = activeLang`, `sendEmailVerification` on signup, `resendVerificationEmail`, `reloadCurrentUser`, `auth/too-many-requests` error mapping).
+- [ ] Add `frontend/src/pages/VerifyEmailPage.tsx` (reload/continue button, 60-second resend cooldown, sign-out) and update `LoginPage.tsx` (`?verified=1` confirmation banner) and `frontend/src/api/client.ts` (`ApiClientError.code`).
+- [ ] Update `src/coffee/tests/conftest.py` (`email_verified: True` default on mocked tokens) and add email verification tests in `src/coffee/tests/test_auth_and_profile.py` and Vitest.
+
+### Files Created / Updated
+- `src/config/{settings.py, settings_test.py}`, `.env.example`
+- `src/coffee/{i18n.py, auth.py, schemas.py, api.py, tests/conftest.py, tests/test_auth_and_profile.py}`
+- `frontend/src/lib/firebase.ts`, `frontend/src/api/client.ts`, `frontend/src/pages/{LoginPage.tsx, VerifyEmailPage.tsx}`, `frontend/src/i18n/locales/{es,en}/common.json`
+
+### Verification / Exit Criteria
+- Unverified email/password Firebase tokens return `403 { code: "email_not_verified" }` and create zero `coffee_userprofile` rows.
+- Google OAuth and verified email/password tokens authenticate cleanly; SPA verification loop reloads fresh claims and respects the 60s cooldown.
+
+---
+
+## Phase 13 — v2.0: Multi-Group Data Model, Migrations & Active Group Context (`REQ-DATA-01` .. `REQ-DATA-09`)
+
+**Goal:** Introduce `GroupMembership`, `GroupInvite`, `GroupRole`, `CoffeeRole`, `UserProfile.is_platform_admin`, nullable `UserProfile.active_group`, reversible v1 → v2 backfill migrations, and `manage_roles` operator CLI.
+
+### Tasks
+- [ ] Add `GroupRole`, `CoffeeRole`, `InviteType`, `COFFEE_ROLE_ORDER`, `default_invite_coffee_roles`, `all_coffee_roles`, `Group` fields (`description`, `is_active`, `created_by`, `updated_at`), `UserProfile.is_platform_admin`, rename `UserProfile.default_group` → nullable `active_group`, `GroupMembership`, and `GroupInvite` (with all DB constraints & indexes) in `src/coffee/models.py`.
+- [ ] Generate schema migration `0009_v2_groups_memberships_invites.py` (using `RenameField`) and reversible data migration `0010_backfill_group_memberships.py` (backfilling existing v1 users as `member` with all 3 coffee roles in their existing group).
+- [ ] Stop auto-assigning `"default-coffee-club"` in `FirebaseBearerAuth.authenticate()`; new verified users start with `active_group = None`.
+- [ ] Add `src/coffee/services/groups.py` with `resolve_active_membership(request, require_active=True)` supporting `X-Group-Id` header override vs. `active_group`, active-group auto-fallback helper, and invite code generator/normalizer (`XXXX-XXXX-XXXX`, 60-bit entropy).
+- [ ] Create `src/coffee/management/commands/manage_roles.py` for promoting/revoking `is_platform_admin` and assigning `group_role` / `coffee_roles`.
+- [ ] Register `GroupMembership`, `GroupInvite`, and updated `GroupAdmin` / `UserProfileAdmin` in `src/coffee/admin.py`.
+- [ ] Add migration, model constraint, code normalization, and context-resolution tests in `src/coffee/tests/test_models.py` and `src/coffee/tests/test_groups.py`.
+
+### Files Created / Updated
+- `src/coffee/{models.py, auth.py, admin.py, services/groups.py}`
+- `src/coffee/migrations/{0009_v2_groups_memberships_invites.py, 0010_backfill_group_memberships.py}`
+- `src/coffee/management/commands/manage_roles.py`
+- `src/coffee/tests/{conftest.py, test_models.py, test_groups.py}`
+
+### Verification / Exit Criteria
+- Migrations `0009` and `0010` apply and roll back cleanly on a populated v1 database.
+- `manage_roles` promotes Platform Admins and assigns `owner`/`admin`/`member` + `coffee_roles`.
+- First-time verified users get `active_group = None`; domain endpoints return `403 no_active_group` or `403 group_membership_required` on invalid `X-Group-Id`.
+
+---
+
+## Phase 14 — v2.0: Group Management, Platform Admin & Zero-SMTP Invitations (`REQ-GRP-01` .. `REQ-GRP-11`)
+
+**Goal:** Deliver full REST APIs for Platform Admin group creation/owner recovery, group settings/archiving, member management, shareable link/code invites, and in-app email-targeted pending invites.
+
+### Tasks
+- [ ] Extend `GET /api/v1/meta` with localized `group_roles` and `coffee_roles` (`RoleOptionOut`), and update `GET/PATCH /api/v1/me` (`is_platform_admin`, `active_group`, `active_membership`, `memberships`, `pending_invites_count`, `active_group_id`).
+- [ ] Implement `/api/v1/groups/*` endpoints (`GET /groups`, `POST /groups` [Platform Admin only], `GET/PATCH /groups/{group_id}`, `GET /groups/{group_id}/members`, `PATCH/DELETE /groups/{group_id}/members/{user_id}`, `DELETE /groups/{group_id}/members/me`) with atomic last-owner `select_for_update()` guard (`409 last_owner_required`) and active-group auto-fallback.
+- [ ] Implement invitation endpoints (`/api/v1/groups/{group_id}/invites` CRUD, `GET /api/v1/invites/pending`, `GET /api/v1/invites/{code}/preview`, `POST /api/v1/invites/{code}/accept` with atomic `select_for_update()`, `POST /api/v1/invites/{invite_id}/decline`).
+- [ ] Implement Platform Admin endpoints (`GET /api/v1/admin/groups`, `POST /api/v1/admin/groups/{group_id}/owners`).
+- [ ] Add comprehensive pytest suites in `src/coffee/tests/{test_groups.py, test_invites.py}` covering permissions, expiry/revocation/exhaustion/email-mismatch/decline, atomic acceptance, archived group lock, and last-owner race guard.
+
+### Files Created / Updated
+- `src/coffee/{i18n.py, schemas.py, api.py, services/groups.py}`
+- `src/coffee/tests/{test_groups.py, test_invites.py}`
+
+### Verification / Exit Criteria
+- Non-platform-admins receive `403 platform_admin_required` on group creation and `/admin/groups/*`.
+- All invite lifecycle transitions (`active`, `expired`, `exhausted`, `revoked`, `declined`), email matching, and last-owner invariants pass with zero drift.
+
+---
+
+## Phase 15 — v2.0: Two-Dimensional RBAC Enforcement & Moderation (`REQ-RBAC-01` .. `REQ-RBAC-12`)
+
+**Goal:** Enforce `GroupRole` (`owner`/`admin`/`member`) × `CoffeeRole` (`coffee_dealer`/`coffee_brewer`/`coffee_taster`) across all domain APIs, upload signing, and ADK guided tasting endpoints, plus add Owner/Admin moderation controls.
+
+### Tasks
+- [ ] Add reusable RBAC guard helpers in `src/coffee/services/groups.py` (`require_group_role`, `require_coffee_role`, `require_can_mutate_coffee`, `require_can_mutate_brew`, `require_can_upload_bucket`).
+- [ ] Wire RBAC guards into `/api/v1/uploads/signed-url` (`coffee-bags` vs `brew-logs`), `/api/v1/coffees*`, `/api/v1/brews*`, `/api/v1/brews/{brew_id}/tastings/me`, and `/api/v1/brews/{brew_id}/tastings/agent/{questions,submit}`, ensuring `require_active=False` on reads and `require_active=True` on mutations (`403 group_archived`).
+- [ ] Add Owner/Admin moderation endpoint `DELETE /api/v1/brews/{brew_id}/tastings/{tasting_id}`.
+- [ ] Add `can_edit` (and updated `can_delete`) flags on `CoffeeDetailOut` and `BrewRoundOut` to drive clean role-gated UI controls.
+- [ ] Add `src/coffee/tests/test_rbac.py` covering every row of the Section 5.2 Permission Matrix in `specs/v2.0_technical_specification.md`.
+
+### Files Created / Updated
+- `src/coffee/{services/groups.py, schemas.py, api.py, i18n.py}`
+- `src/coffee/tests/{test_rbac.py, test_coffees.py, test_brews.py, test_tastings.py, test_tasting_agent.py, test_uploads.py}`
+
+### Verification / Exit Criteria
+- Every Permission Matrix cell (Dealer/Brewer/Taster creation, own-record edits, role revocation, Owner/Admin moderation, Platform Admin isolation, archived group read-only lock) passes in `pytest`.
+
+---
+
+## Phase 16 — v2.0: Multi-Group Supabase RLS & Realtime Upgrade (`REQ-RLS-01` .. `REQ-RLS-05`)
+
+**Goal:** Upgrade Supabase PostgreSQL Row-Level Security from single `default_group_id` to multi-group membership verification while keeping `coffee_groupmembership` and `coffee_groupinvite` completely hidden from PostgREST.
+
+### Tasks
+- [ ] Update `sql/supabase_realtime_rls.sql`:
+  - Drop legacy policies and replace `private.coffee_current_user_group_id()` with `private.coffee_user_is_group_member(target_group_id uuid) RETURNS boolean` checking `coffee_groupmembership`, `coffee_userprofile`, and `coffee_group.is_active = true`.
+  - Enable RLS (without `FORCE`) and `REVOKE ALL` from `anon` and `authenticated` on `coffee_groupmembership` and `coffee_groupinvite`.
+  - Update `SELECT` policies on `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting` to use `private.coffee_user_is_group_member(group_id)`.
+- [ ] Update `src/coffee/management/commands/verify_supabase_realtime_rls.py` and `src/coffee/tests/test_supabase_realtime_rls.py` for all 7 `coffee_*` tables and multi-group / removed-member simulations.
+- [ ] Update Supabase setup notes in `README.md` if any verification steps change.
+
+### Files Created / Updated
+- `sql/supabase_realtime_rls.sql`
+- `src/coffee/management/commands/verify_supabase_realtime_rls.py`
+- `src/coffee/tests/test_supabase_realtime_rls.py`
+
+### Verification / Exit Criteria
+- `sql/supabase_realtime_rls.sql` applies idempotently and `verify_supabase_realtime_rls --simulate-rls` verifies multi-group member reads succeed while non-member, removed-member, and archived-group reads return zero rows and new private tables are inaccessible.
+
+---
+
+## Phase 17 — v2.0: Web Frontend SPA (`es` Primary / `en` Switchable) (`REQ-UI-01` .. `REQ-UI-08`)
+
+**Goal:** Deliver the complete multi-group, onboarding, invitation, role-management, Platform Admin, and role-gated domain UX in `frontend/` with full Spanish/English localization and Vitest coverage.
+
+### Tasks
+- [ ] Extend `frontend/src/api/{types.ts, client.ts}` with v2.0 schemas, `X-Group-Id` header synchronization, `ApiClientError.code`, and methods for `/groups/*`, `/invites/*`, `/admin/groups/*`, and tasting moderation.
+- [ ] Extend `frontend/src/contexts/AppContext.tsx` with `activeGroup`, `activeMembership`, `memberships`, `pendingInvitesCount`, `switchActiveGroup()`, permission helpers (`canCreateCoffee`, `canCreateBrew`, `canTaste`, `isGroupOwnerOrAdmin`, `isGroupOwner`), and Realtime re-subscription on group switch.
+- [ ] Add `OnboardingPage.tsx` (in-app pending `email` invites + manual code input), `JoinInvitePage.tsx` (`/join/:code` with `sessionStorage` preservation across login/verification), and `GroupSwitcher.tsx` inside `AppShell.tsx`.
+- [ ] Add `GroupManagementPage.tsx` (Members tab with inline `CoffeeRole` toggles + Owner `GroupRole` selector + remove/leave; Invites tab with zero-SMTP copy/share links, status badges, and revoke; Settings tab with edit/archive) and `PlatformAdminGroupsPage.tsx` (Platform Admin group creation, archive toggle, and Owner assignment).
+- [ ] Update `CoffeesPage`, `CoffeeDetailPage`, `BrewsPage`, `BrewDetailPage`, and `ProfilePage` with role-gated actions, moderation delete on tastings, archived-group read-only banner, and **My Groups & Roles** profile section.
+- [ ] Add complete `es` and `en` translation keys in `frontend/src/i18n/locales/{es,en}/common.json` covering all new flows, roles, and `ErrorOut.code` messages.
+- [ ] Add Vitest + Testing Library suites for `VerifyEmailPage`, `OnboardingPage`, `JoinInvitePage`, `GroupSwitcher`, `GroupManagementPage`, `PlatformAdminGroupsPage`, role-gated domain views, and `es`/`en` switching.
+
+### Files Created / Updated
+- `frontend/src/api/{types.ts, client.ts}`, `frontend/src/contexts/AppContext.tsx`, `frontend/src/App.tsx`
+- `frontend/src/components/{AppShell.tsx, GroupSwitcher.tsx}`
+- `frontend/src/pages/{OnboardingPage.tsx, JoinInvitePage.tsx, GroupManagementPage.tsx, PlatformAdminGroupsPage.tsx, CoffeesPage.tsx, CoffeeDetailPage.tsx, BrewsPage.tsx, BrewDetailPage.tsx, ProfilePage.tsx}`
+- `frontend/src/i18n/locales/{es,en}/common.json`
+- `frontend/src/**/__tests__/*.test.tsx`
+
+### Verification / Exit Criteria
+- `npm run lint`, `npm test`, and `npm run build` pass in `frontend/` with zero missing translation keys.
+- Full backend verification passes (`uv run python src/manage.py check`, `uv run ruff check .`, `uv run pytest`).
+- End-to-end flows work in both Spanish (`es`) and English (`en`): signup → verify email → join via `/join/:code` or pending invite → switch groups → assign roles → enforce role-gated actions → archive/moderate.
