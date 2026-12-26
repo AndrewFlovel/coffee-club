@@ -479,13 +479,20 @@ Configure the following variables in Vercel (**Settings → Environment Variable
 
 ### 1. Apply Realtime Publication & RLS (`sql/supabase_realtime_rls.sql`)
 
-[`sql/supabase_realtime_rls.sql`](./sql/supabase_realtime_rls.sql) is idempotent and configures:
+[`sql/supabase_realtime_rls.sql`](./sql/supabase_realtime_rls.sql) is idempotent and configures v2.0 multi-group security:
 
-- A `private` schema with a `SECURITY DEFINER` helper `private.coffee_current_user_group_id()` that maps `auth.jwt() ->> 'sub'` (Firebase UID — never `auth.uid()`, which expects a UUID) to `public.coffee_userprofile.default_group_id`.
-- Row-Level Security (without `FORCE ROW LEVEL SECURITY`) on `coffee_group`, `coffee_userprofile`, `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting`, so Django's database role/owner continues bypassing RLS for ORM operations.
-- Defense-in-depth privilege revocations blocking all direct PostgREST writes (`INSERT`, `UPDATE`, `DELETE`) for `anon` and `authenticated`, and blocking all `SELECT` access on `coffee_group` and `coffee_userprofile`.
-- Group-scoped `SELECT`-only RLS policies for `authenticated` users on `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting`.
+- Drops legacy v1 policies before removing `private.coffee_current_user_group_id()`, then defines a `SECURITY DEFINER` helper `private.coffee_user_is_group_member(target_group_id uuid)` that checks `public.coffee_groupmembership`, `public.coffee_userprofile`, and `public.coffee_group.is_active = true` using `auth.jwt() ->> 'sub'` (Firebase UID — never `auth.uid()`, which expects a UUID).
+- Row-Level Security (without `FORCE ROW LEVEL SECURITY`) on all seven `coffee_*` tables (`coffee_group`, `coffee_userprofile`, `coffee_groupmembership`, `coffee_groupinvite`, `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting`), so Django's database role/owner continues bypassing RLS for ORM operations.
+- Defense-in-depth privilege revocations blocking all direct PostgREST writes (`INSERT`, `UPDATE`, `DELETE`) for `anon` and `authenticated`, and blocking all `SELECT` access on private tables (`coffee_group`, `coffee_userprofile`, `coffee_groupmembership`, and `coffee_groupinvite`).
+- Multi-group `SELECT`-only RLS policies for `authenticated` users on `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting`.
 - `REPLICA IDENTITY FULL` and membership in the `supabase_realtime` publication for those three tables.
+
+Verify both catalog configuration and live multi-group / removed-member / archived-group RLS isolation against PostgreSQL with:
+
+```bash
+task supabase:verify-rls -- --simulate-rls
+# or: uv run python src/manage.py verify_supabase_realtime_rls --simulate-rls
+```
 
 Apply it using **either** method:
 

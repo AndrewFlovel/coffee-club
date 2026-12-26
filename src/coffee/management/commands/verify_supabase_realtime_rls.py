@@ -8,11 +8,22 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection, transaction
 
-from coffee.models import BrewRound, CoffeeOfTheWeek, CupTasting, GrindSize, Group, UserProfile
+from coffee.models import (
+    BrewRound,
+    CoffeeOfTheWeek,
+    CupTasting,
+    GrindSize,
+    Group,
+    GroupMembership,
+    GroupRole,
+    UserProfile,
+)
 
 RLS_TABLES = (
     "coffee_group",
     "coffee_userprofile",
+    "coffee_groupmembership",
+    "coffee_groupinvite",
     "coffee_coffeeoftheweek",
     "coffee_brewround",
     "coffee_cuptasting",
@@ -25,6 +36,8 @@ REALTIME_TABLES = (
 PRIVATE_ONLY_TABLES = (
     "coffee_group",
     "coffee_userprofile",
+    "coffee_groupmembership",
+    "coffee_groupinvite",
 )
 WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE")
 
@@ -40,7 +53,7 @@ class Command(BaseCommand):
             action="store_true",
             help=(
                 "Run a rolled-back behavioral simulation as anon and authenticated roles "
-                "using temporary rows across two groups."
+                "using temporary rows across active, non-member, archived, and removed groups."
             ),
         )
 
@@ -146,14 +159,30 @@ class Command(BaseCommand):
             FROM pg_proc AS p
             JOIN pg_namespace AS n ON n.oid = p.pronamespace
             WHERE n.nspname = 'private'
-              AND p.proname = 'coffee_current_user_group_id'
+              AND p.proname = 'coffee_user_is_group_member'
             """
         )
         row = cursor.fetchone()
         self._record(
             failures,
             row is not None and bool(row[0]),
-            "Helper private.coffee_current_user_group_id() exists with SECURITY DEFINER",
+            "Helper private.coffee_user_is_group_member(uuid) exists with SECURITY DEFINER",
+        )
+
+        cursor.execute(
+            """
+            SELECT p.prosecdef
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'private'
+              AND p.proname = 'coffee_current_user_group_id'
+            """
+        )
+        legacy_row = cursor.fetchone()
+        self._record(
+            failures,
+            legacy_row is None,
+            "Legacy helper private.coffee_current_user_group_id() has been removed",
         )
 
     def _check_policies(self, cursor, failures: list[str]) -> None:
@@ -198,7 +227,8 @@ class Command(BaseCommand):
         self._record(
             failures,
             not private_policies,
-            "No RLS policies exist on coffee_group or coffee_userprofile"
+            "No RLS policies exist on private coffee_* tables "
+            "(coffee_group, coffee_userprofile, coffee_groupmembership, coffee_groupinvite)"
             + (f" (found: {', '.join(private_policies)})" if private_policies else ""),
         )
         for table in REALTIME_TABLES:
@@ -291,10 +321,22 @@ class Command(BaseCommand):
                 group_a = Group.objects.create(
                     name=f"RLS Verify A {suffix}",
                     slug=f"rls-verify-a-{suffix}",
+                    is_active=True,
                 )
                 group_b = Group.objects.create(
                     name=f"RLS Verify B {suffix}",
                     slug=f"rls-verify-b-{suffix}",
+                    is_active=True,
+                )
+                group_c = Group.objects.create(
+                    name=f"RLS Verify C {suffix}",
+                    slug=f"rls-verify-c-{suffix}",
+                    is_active=True,
+                )
+                group_archived = Group.objects.create(
+                    name=f"RLS Verify Archived {suffix}",
+                    slug=f"rls-verify-archived-{suffix}",
+                    is_active=False,
                 )
                 user_a = UserProfile.objects.create(
                     firebase_uid=f"rls-verify-user-a-{suffix}",
@@ -306,8 +348,29 @@ class Command(BaseCommand):
                     firebase_uid=f"rls-verify-user-b-{suffix}",
                     email=f"rls-b-{suffix}@example.com",
                     display_name="RLS User B",
-                    active_group=group_b,
+                    active_group=group_c,
                 )
+                GroupMembership.objects.create(
+                    group=group_a,
+                    user=user_a,
+                    group_role=GroupRole.MEMBER,
+                )
+                membership_a_b = GroupMembership.objects.create(
+                    group=group_b,
+                    user=user_a,
+                    group_role=GroupRole.MEMBER,
+                )
+                GroupMembership.objects.create(
+                    group=group_archived,
+                    user=user_a,
+                    group_role=GroupRole.MEMBER,
+                )
+                GroupMembership.objects.create(
+                    group=group_c,
+                    user=user_b,
+                    group_role=GroupRole.MEMBER,
+                )
+
                 coffee_a = CoffeeOfTheWeek.objects.create(
                     group=group_a,
                     origin="Huila",
@@ -318,12 +381,29 @@ class Command(BaseCommand):
                 )
                 coffee_b = CoffeeOfTheWeek.objects.create(
                     group=group_b,
-                    origin="Yirgacheffe",
+                    origin="Tarrazu",
                     roaster="Roaster B",
+                    varietal_or_process="Caturra",
+                    roast_date=date(2026, 12, 1),
+                    created_by=user_a,
+                )
+                coffee_c = CoffeeOfTheWeek.objects.create(
+                    group=group_c,
+                    origin="Yirgacheffe",
+                    roaster="Roaster C",
                     varietal_or_process="Heirloom",
                     roast_date=date(2026, 12, 1),
                     created_by=user_b,
                 )
+                coffee_arch = CoffeeOfTheWeek.objects.create(
+                    group=group_archived,
+                    origin="Antigua",
+                    roaster="Roaster Archived",
+                    varietal_or_process="Bourbon",
+                    roast_date=date(2026, 12, 1),
+                    created_by=user_a,
+                )
+
                 brew_a = BrewRound.objects.create(
                     coffee=coffee_a,
                     brew_date=date(2026, 12, 2),
@@ -336,12 +416,31 @@ class Command(BaseCommand):
                 brew_b = BrewRound.objects.create(
                     coffee=coffee_b,
                     brew_date=date(2026, 12, 2),
+                    method_name="Kalita",
+                    grind_size=GrindSize.MEDIUM,
+                    dose_grams=Decimal("15.00"),
+                    yield_grams=Decimal("250.00"),
+                    logged_by=user_a,
+                )
+                brew_c = BrewRound.objects.create(
+                    coffee=coffee_c,
+                    brew_date=date(2026, 12, 2),
                     method_name="AeroPress",
                     grind_size=GrindSize.FINE,
                     dose_grams=Decimal("15.00"),
                     yield_grams=Decimal("220.00"),
                     logged_by=user_b,
                 )
+                brew_arch = BrewRound.objects.create(
+                    coffee=coffee_arch,
+                    brew_date=date(2026, 12, 2),
+                    method_name="Chemex",
+                    grind_size=GrindSize.MEDIUM_COARSE,
+                    dose_grams=Decimal("30.00"),
+                    yield_grams=Decimal("500.00"),
+                    logged_by=user_a,
+                )
+
                 tasting_a = CupTasting.objects.create(
                     brew_round=brew_a,
                     taster=user_a,
@@ -350,12 +449,43 @@ class Command(BaseCommand):
                 )
                 tasting_b = CupTasting.objects.create(
                     brew_round=brew_b,
+                    taster=user_a,
+                    cup_count=1,
+                    rating=4,
+                )
+                tasting_c = CupTasting.objects.create(
+                    brew_round=brew_c,
                     taster=user_b,
                     cup_count=1,
                     rating=4,
                 )
+                tasting_arch = CupTasting.objects.create(
+                    brew_round=brew_arch,
+                    taster=user_a,
+                    cup_count=1,
+                    rating=5,
+                )
 
                 claims = json.dumps({"sub": user_a.firebase_uid, "role": "authenticated"})
+                realtime_rows = (
+                    (
+                        "coffee_coffeeoftheweek",
+                        coffee_a.id,
+                        coffee_b.id,
+                        coffee_c.id,
+                        coffee_arch.id,
+                    ),
+                    ("coffee_brewround", brew_a.id, brew_b.id, brew_c.id, brew_arch.id),
+                    (
+                        "coffee_cuptasting",
+                        tasting_a.id,
+                        tasting_b.id,
+                        tasting_c.id,
+                        tasting_arch.id,
+                    ),
+                )
+
+                # Pass 1: Multi-group member sees active member groups only; private/write denied
                 with transaction.atomic():
                     with connection.cursor() as cursor:
                         cursor.execute("SET LOCAL ROLE authenticated")
@@ -364,29 +494,28 @@ class Command(BaseCommand):
                             [claims],
                         )
 
-                        for table, row_a_id, row_b_id in (
-                            ("coffee_coffeeoftheweek", coffee_a.id, coffee_b.id),
-                            ("coffee_brewround", brew_a.id, brew_b.id),
-                            ("coffee_cuptasting", tasting_a.id, tasting_b.id),
-                        ):
+                        for table, row_a_id, row_b_id, row_c_id, row_arch_id in realtime_rows:
                             cursor.execute(f"SELECT id FROM public.{table}")
                             visible_ids = {row[0] for row in cursor.fetchall()}
                             self._record(
                                 failures,
-                                row_a_id in visible_ids and row_b_id not in visible_ids,
-                                f"RLS simulation: authenticated sees own group only on {table}",
+                                (
+                                    row_a_id in visible_ids
+                                    and row_b_id in visible_ids
+                                    and row_c_id not in visible_ids
+                                    and row_arch_id not in visible_ids
+                                ),
+                                f"RLS simulation: authenticated sees active member groups only "
+                                f"on {table}",
                             )
 
-                        self._expect_db_error(
-                            "RLS simulation: authenticated denied SELECT on coffee_group",
-                            "SELECT id FROM public.coffee_group",
-                            failures,
-                        )
-                        self._expect_db_error(
-                            "RLS simulation: authenticated denied SELECT on coffee_userprofile",
-                            "SELECT id FROM public.coffee_userprofile",
-                            failures,
-                        )
+                        for private_table in PRIVATE_ONLY_TABLES:
+                            self._expect_db_error(
+                                f"RLS simulation: authenticated denied SELECT on {private_table}",
+                                f"SELECT id FROM public.{private_table}",
+                                failures,
+                            )
+
                         self._expect_db_error(
                             "RLS simulation: authenticated denied INSERT on coffee_coffeeoftheweek",
                             "INSERT INTO public.coffee_coffeeoftheweek "
@@ -412,14 +541,40 @@ class Command(BaseCommand):
                         )
                         cursor.execute("RESET ROLE")
 
+                # Pass 2: Removing group_b membership immediately hides group_b rows
+                membership_a_b.delete()
+                with transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute("SET LOCAL ROLE authenticated")
+                        cursor.execute(
+                            "SELECT set_config('request.jwt.claims', %s, true)",
+                            [claims],
+                        )
+                        for table, row_a_id, row_b_id, _, _ in realtime_rows:
+                            cursor.execute(f"SELECT id FROM public.{table}")
+                            visible_ids = {row[0] for row in cursor.fetchall()}
+                            self._record(
+                                failures,
+                                row_a_id in visible_ids and row_b_id not in visible_ids,
+                                f"RLS simulation: removed member loses SELECT on group_b "
+                                f"in {table}",
+                            )
+                        cursor.execute("RESET ROLE")
+
+                # Pass 3: anon denied SELECT on Realtime & private tables and denied INSERT
                 with transaction.atomic():
                     with connection.cursor() as cursor:
                         cursor.execute("SET LOCAL ROLE anon")
-                        self._expect_db_error(
-                            "RLS simulation: anon denied SELECT on coffee_coffeeoftheweek",
-                            "SELECT id FROM public.coffee_coffeeoftheweek",
-                            failures,
-                        )
+                        for table in (
+                            "coffee_coffeeoftheweek",
+                            "coffee_groupmembership",
+                            "coffee_groupinvite",
+                        ):
+                            self._expect_db_error(
+                                f"RLS simulation: anon denied SELECT on {table}",
+                                f"SELECT id FROM public.{table}",
+                                failures,
+                            )
                         self._expect_db_error(
                             "RLS simulation: anon denied INSERT on coffee_coffeeoftheweek",
                             "INSERT INTO public.coffee_coffeeoftheweek "

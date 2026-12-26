@@ -495,12 +495,12 @@ flowchart LR
 **Goal:** Upgrade Supabase PostgreSQL Row-Level Security from single `default_group_id` to multi-group membership verification while keeping `coffee_groupmembership` and `coffee_groupinvite` completely hidden from PostgREST.
 
 ### Tasks
-- [ ] Update `sql/supabase_realtime_rls.sql`:
+- [x] Update `sql/supabase_realtime_rls.sql`:
   - Drop legacy policies and replace `private.coffee_current_user_group_id()` with `private.coffee_user_is_group_member(target_group_id uuid) RETURNS boolean` checking `coffee_groupmembership`, `coffee_userprofile`, and `coffee_group.is_active = true`.
   - Enable RLS (without `FORCE`) and `REVOKE ALL` from `anon` and `authenticated` on `coffee_groupmembership` and `coffee_groupinvite`.
   - Update `SELECT` policies on `coffee_coffeeoftheweek`, `coffee_brewround`, and `coffee_cuptasting` to use `private.coffee_user_is_group_member(group_id)`.
-- [ ] Update `src/coffee/management/commands/verify_supabase_realtime_rls.py` and `src/coffee/tests/test_supabase_realtime_rls.py` for all 7 `coffee_*` tables and multi-group / removed-member simulations.
-- [ ] Update Supabase setup notes in `README.md` if any verification steps change.
+- [x] Update `src/coffee/management/commands/verify_supabase_realtime_rls.py` and `src/coffee/tests/test_supabase_realtime_rls.py` for all 7 `coffee_*` tables and multi-group / removed-member simulations.
+- [x] Update Supabase setup notes in `README.md` if any verification steps change.
 
 ### Files Created / Updated
 - `sql/supabase_realtime_rls.sql`

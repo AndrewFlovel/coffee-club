@@ -1,4 +1,4 @@
-"""Unit tests for Phase 8 Supabase Realtime, RLS SQL, and management commands."""
+"""Unit tests for Phase 8 & Phase 16 Supabase Realtime, multi-group RLS SQL, and CLI."""
 
 import re
 from io import StringIO
@@ -10,6 +10,8 @@ import pytest
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
+from django.db import connection as real_connection
 from firebase_admin import auth as firebase_auth
 
 from coffee.management.commands.apply_supabase_rls import strip_transaction_wrappers
@@ -18,7 +20,18 @@ from coffee.management.commands.verify_supabase_realtime_rls import (
     REALTIME_TABLES,
     RLS_TABLES,
 )
-from coffee.models import BrewRound, CoffeeOfTheWeek, CupTasting, Group, UserProfile
+from coffee.management.commands.verify_supabase_realtime_rls import (
+    Command as VerifyRLSCommand,
+)
+from coffee.models import (
+    BrewRound,
+    CoffeeOfTheWeek,
+    CupTasting,
+    Group,
+    GroupInvite,
+    GroupMembership,
+    UserProfile,
+)
 
 SQL_PATH = settings.REPO_ROOT / "sql" / "supabase_realtime_rls.sql"
 
@@ -29,7 +42,7 @@ def _strip_sql_comments(sql_text: str) -> str:
 
 
 class TestSupabaseRealtimeRLSSQL:
-    """Validate sql/supabase_realtime_rls.sql against Django ORM models and RLS rules."""
+    """Validate sql/supabase_realtime_rls.sql against Django ORM models and v2.0 RLS rules."""
 
     def test_sql_file_exists_and_is_non_empty(self) -> None:
         assert SQL_PATH.is_file()
@@ -38,9 +51,17 @@ class TestSupabaseRealtimeRLSSQL:
         assert "BEGIN;" in content
         assert "COMMIT;" in content
 
-    def test_all_five_model_tables_enable_rls_without_force(self) -> None:
+    def test_all_seven_model_tables_enable_rls_without_force(self) -> None:
         active_sql = _strip_sql_comments(SQL_PATH.read_text(encoding="utf-8"))
-        models = (Group, UserProfile, CoffeeOfTheWeek, BrewRound, CupTasting)
+        models = (
+            Group,
+            UserProfile,
+            GroupMembership,
+            GroupInvite,
+            CoffeeOfTheWeek,
+            BrewRound,
+            CupTasting,
+        )
 
         for model in models:
             db_table = model._meta.db_table
@@ -48,23 +69,36 @@ class TestSupabaseRealtimeRLSSQL:
 
         assert "FORCE ROW LEVEL SECURITY" not in active_sql.upper()
 
-    def test_helper_function_uses_firebase_sub_claim_and_security_definer(self) -> None:
+    def test_helper_function_uses_multi_group_membership_and_drops_legacy(self) -> None:
         active_sql = _strip_sql_comments(SQL_PATH.read_text(encoding="utf-8"))
-        user_profile_table = UserProfile._meta.db_table
-        firebase_uid_col = UserProfile._meta.get_field("firebase_uid").column
-        active_group_col = UserProfile._meta.get_field("active_group").column
+        drop_fn_idx = active_sql.index(
+            "DROP FUNCTION IF EXISTS private.coffee_current_user_group_id();"
+        )
+
+        for model in (CoffeeOfTheWeek, BrewRound, CupTasting):
+            db_table = model._meta.db_table
+            policy_name = f"authenticated_group_select_{db_table}"
+            drop_policy_idx = active_sql.index(f'DROP POLICY IF EXISTS "{policy_name}"')
+            assert drop_policy_idx < drop_fn_idx, (
+                f"Policy {policy_name} must be dropped before dropping legacy helper function"
+            )
 
         assert "auth.uid()" not in active_sql
         assert "auth.jwt() ->> 'sub'" in active_sql
         assert "CREATE SCHEMA IF NOT EXISTS private;" in active_sql
-        assert "CREATE OR REPLACE FUNCTION private.coffee_current_user_group_id()" in active_sql
+        assert (
+            "CREATE OR REPLACE FUNCTION private.coffee_user_is_group_member(target_group_id uuid)"
+            in active_sql
+        )
+        assert "RETURNS boolean" in active_sql
         assert "SECURITY DEFINER" in active_sql
         assert "SET search_path = ''" in active_sql
-        assert f"FROM public.{user_profile_table}" in active_sql
-        assert firebase_uid_col in active_sql
-        assert active_group_col in active_sql
+        assert f"FROM public.{GroupMembership._meta.db_table}" in active_sql
+        assert f"INNER JOIN public.{UserProfile._meta.db_table}" in active_sql
+        assert f"INNER JOIN public.{Group._meta.db_table}" in active_sql
+        assert "grp.is_active = true" in active_sql
         assert (
-            "GRANT EXECUTE ON FUNCTION private.coffee_current_user_group_id() TO authenticated;"
+            "GRANT EXECUTE ON FUNCTION private.coffee_user_is_group_member(uuid) TO authenticated;"
             in active_sql
         )
 
@@ -92,7 +126,7 @@ class TestSupabaseRealtimeRLSSQL:
             assert (
                 f'CREATE POLICY "{policy_name}" ON public.{db_table} '
                 "FOR SELECT TO authenticated "
-                "USING (group_id = (SELECT private.coffee_current_user_group_id()));"
+                "USING ((SELECT private.coffee_user_is_group_member(group_id)));"
             ) in normalized
 
         policy_blocks = re.findall(r"CREATE POLICY\s+[^;]+;", normalized, flags=re.IGNORECASE)
@@ -107,8 +141,10 @@ class TestSupabaseRealtimeRLSSQL:
             assert "FOR DELETE" not in upper
             assert "FOR ALL" not in upper
             assert "TO ANON" not in upper
-            assert "PUBLIC.COFFEE_GROUP" not in upper
+            assert "PUBLIC.COFFEE_GROUP " not in upper
             assert "PUBLIC.COFFEE_USERPROFILE" not in upper
+            assert "PUBLIC.COFFEE_GROUPMEMBERSHIP" not in upper
+            assert "PUBLIC.COFFEE_GROUPINVITE" not in upper
 
     def test_privileges_revoke_writes_and_private_table_reads(self) -> None:
         active_sql = _strip_sql_comments(SQL_PATH.read_text(encoding="utf-8"))
@@ -119,8 +155,8 @@ class TestSupabaseRealtimeRLSSQL:
         assert "REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE" in normalized
         assert "FROM authenticated;" in normalized
         assert (
-            "REVOKE SELECT ON TABLE public.coffee_group, public.coffee_userprofile "
-            "FROM authenticated;"
+            "REVOKE SELECT ON TABLE public.coffee_group, public.coffee_userprofile, "
+            "public.coffee_groupmembership, public.coffee_groupinvite FROM authenticated;"
         ) in normalized
         assert (
             "GRANT SELECT ON TABLE public.coffee_coffeeoftheweek, "
@@ -145,6 +181,7 @@ class TestApplySupabaseRLSCommand:
         output = out.getvalue()
         assert "Dry run:" in output
         assert "supabase_realtime" in output
+        assert "coffee_user_is_group_member" in output
         assert "ENABLE ROW LEVEL SECURITY" in output
 
     def test_missing_sql_file_raises_command_error(self, tmp_path: Path) -> None:
@@ -195,9 +232,10 @@ def _make_mock_pg_cursor(
     *,
     publication_tables=REALTIME_TABLES,
     replica_identity="f",
-    rls_enabled=True,
+    rls_tables=RLS_TABLES,
     rls_forced=False,
     helper_secdef=True,
+    legacy_helper_exists=False,
     policies=None,
     privilege_overrides=None,
     group_id_tables=REALTIME_TABLES,
@@ -219,9 +257,11 @@ def _make_mock_pg_cursor(
         elif "c.relreplident" in sql:
             last_result = [(t, replica_identity) for t in REALTIME_TABLES]
         elif "c.relrowsecurity" in sql:
-            last_result = [(t, rls_enabled, rls_forced) for t in RLS_TABLES]
-        elif "FROM pg_proc" in sql:
+            last_result = [(t, t in rls_tables, rls_forced) for t in RLS_TABLES]
+        elif "FROM pg_proc" in sql and "coffee_user_is_group_member" in sql:
             last_result = [] if helper_secdef is None else [(helper_secdef,)]
+        elif "FROM pg_proc" in sql and "coffee_current_user_group_id" in sql:
+            last_result = [(True,)] if legacy_helper_exists else []
         elif "FROM pg_policies" in sql:
             last_result = list(policies)
         elif "has_table_privilege('anon'" in sql:
@@ -276,21 +316,28 @@ class TestVerifySupabaseRealtimeRLSCommand:
         assert "[FAIL]" not in output
         assert "All Supabase Realtime & RLS checks passed." in output
 
-    def test_reports_missing_publication_rls_and_forbidden_insert_policy(self) -> None:
+    def test_reports_missing_rls_helpers_and_exposed_private_tables(self) -> None:
         bad_policies = [
             (table, f"authenticated_group_select_{table}", "SELECT", ["authenticated"])
             for table in REALTIME_TABLES
         ] + [
             ("coffee_coffeeoftheweek", "bad_insert_policy", "INSERT", ["authenticated"]),
-            (PRIVATE_ONLY_TABLES[0], "bad_private_policy", "SELECT", ["authenticated"]),
+            ("coffee_groupmembership", "bad_membership_policy", "SELECT", ["authenticated"]),
+            ("coffee_groupinvite", "bad_invite_policy", "SELECT", ["authenticated"]),
         ]
 
         mock_conn = MagicMock()
         mock_conn.vendor = "postgresql"
         mock_conn.cursor.return_value = _make_mock_pg_cursor(
             publication_tables=("coffee_coffeeoftheweek",),
-            rls_enabled=False,
+            rls_tables=tuple(t for t in RLS_TABLES if t not in ("coffee_groupinvite",)),
+            helper_secdef=False,
+            legacy_helper_exists=True,
             policies=bad_policies,
+            privilege_overrides={
+                ("authenticated", "public.coffee_groupmembership", "SELECT"): True,
+                ("authenticated", "public.coffee_groupinvite", "SELECT"): True,
+            },
         )
 
         out = StringIO()
@@ -304,9 +351,126 @@ class TestVerifySupabaseRealtimeRLSCommand:
         error_text = str(exc_info.value)
         assert "public.coffee_brewround" in error_text
         assert "public.coffee_cuptasting" in error_text
-        assert "RLS enabled without FORCE" in error_text
+        assert "public.coffee_groupinvite has RLS enabled without FORCE" in error_text
+        assert (
+            "private.coffee_user_is_group_member(uuid) exists with SECURITY DEFINER" in error_text
+        )
+        assert "Legacy helper private.coffee_current_user_group_id() has been removed" in error_text
         assert "No INSERT/UPDATE/DELETE/ALL RLS policies" in error_text
-        assert "No RLS policies exist on coffee_group or coffee_userprofile" in error_text
+        assert "coffee_groupmembership" in error_text
+        assert "coffee_groupinvite" in error_text
+        assert "does not have SELECT on public.coffee_groupmembership" in error_text
+        assert "does not have SELECT on public.coffee_groupinvite" in error_text
+
+    @pytest.mark.django_db
+    def test_simulate_rls_checks_multigroup_removed_archived_and_rolls_back(self) -> None:
+        initial_groups = Group.objects.count()
+        initial_users = UserProfile.objects.count()
+        initial_memberships = GroupMembership.objects.count()
+        initial_coffees = CoffeeOfTheWeek.objects.count()
+
+        real_cursor_fn = real_connection.cursor
+        current_role = {"name": None}
+
+        class _SimCursorWrapper:
+            def __init__(self, inner) -> None:
+                self._inner = inner
+                self._rows: list[tuple] = []
+
+            def __enter__(self):
+                self._inner.__enter__()
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return self._inner.__exit__(exc_type, exc, tb)
+
+            def execute(self, sql: str, params=None):
+                stripped = sql.strip()
+                if stripped == "SET LOCAL ROLE authenticated":
+                    current_role["name"] = "authenticated"
+                    self._rows = []
+                    return
+                if stripped == "SET LOCAL ROLE anon":
+                    current_role["name"] = "anon"
+                    self._rows = []
+                    return
+                if stripped == "RESET ROLE":
+                    current_role["name"] = None
+                    self._rows = []
+                    return
+                if stripped.startswith("SELECT set_config('request.jwt.claims'"):
+                    self._rows = []
+                    return
+
+                if current_role["name"] == "anon":
+                    raise DatabaseError("permission denied for role anon")
+
+                if current_role["name"] == "authenticated":
+                    if stripped.startswith(
+                        ("INSERT INTO public.", "UPDATE public.", "DELETE FROM public.")
+                    ):
+                        raise DatabaseError("permission denied for role authenticated")
+                    if stripped.startswith("SELECT id FROM public."):
+                        table = stripped.removeprefix("SELECT id FROM public.").strip()
+                        if table in PRIVATE_ONLY_TABLES:
+                            raise DatabaseError(f"permission denied for table {table}")
+                        active_group_ids = set(
+                            GroupMembership.objects.filter(
+                                user__firebase_uid__startswith="rls-verify-user-a-",
+                                group__is_active=True,
+                            ).values_list("group_id", flat=True)
+                        )
+                        model_map = {
+                            "coffee_coffeeoftheweek": CoffeeOfTheWeek,
+                            "coffee_brewround": BrewRound,
+                            "coffee_cuptasting": CupTasting,
+                        }
+                        model = model_map[table]
+                        self._rows = [
+                            (row_id,)
+                            for row_id in model.objects.filter(
+                                group_id__in=active_group_ids
+                            ).values_list("id", flat=True)
+                        ]
+                        return
+
+                if params is None:
+                    self._inner.execute(sql)
+                else:
+                    self._inner.execute(sql, params)
+                self._rows = []
+
+            def fetchall(self):
+                if current_role["name"] is not None:
+                    return list(self._rows)
+                return self._inner.fetchall()
+
+            def __getattr__(self, name: str):
+                return getattr(self._inner, name)
+
+        out = StringIO()
+        cmd = VerifyRLSCommand(stdout=out)
+        failures: list[str] = []
+        with patch.object(
+            real_connection,
+            "cursor",
+            side_effect=lambda: _SimCursorWrapper(real_cursor_fn()),
+        ):
+            cmd._simulate_rls(failures)
+
+        assert failures == [], f"Unexpected simulation failures: {failures}"
+        output = out.getvalue()
+        assert "authenticated sees active member groups only on coffee_coffeeoftheweek" in output
+        assert "removed member loses SELECT on group_b in coffee_coffeeoftheweek" in output
+        assert "authenticated denied SELECT on coffee_groupmembership" in output
+        assert "authenticated denied SELECT on coffee_groupinvite" in output
+        assert "anon denied SELECT on coffee_groupinvite" in output
+
+        # Verify rollback removed every temporary row
+        assert Group.objects.count() == initial_groups
+        assert UserProfile.objects.count() == initial_users
+        assert GroupMembership.objects.count() == initial_memberships
+        assert CoffeeOfTheWeek.objects.count() == initial_coffees
 
 
 @pytest.mark.django_db
