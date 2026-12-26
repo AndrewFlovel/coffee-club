@@ -20,6 +20,33 @@ const SAMPLE_META = {
   milk_types: [{ value: "oat", label: "Leche de avena" }],
   drink_preparations: [{ label: "Capuchino", category: "milk" as const }],
   knowledge_levels: [],
+  group_roles: [
+    { value: "owner", label: "Propietario", description: "Control total" },
+    { value: "admin", label: "Administrador", description: "Modera contenido" },
+    { value: "member", label: "Miembro", description: "Lectura y roles de café" },
+  ],
+  coffee_roles: [
+    { value: "coffee_dealer", label: "Proveedor de Café", description: "Cafés" },
+    { value: "coffee_brewer", label: "Preparador / Barista", description: "Preparaciones" },
+    { value: "coffee_taster", label: "Catador", description: "Catas" },
+  ],
+};
+
+const SAMPLE_GROUP = {
+  id: "group-1",
+  name: "Club de Café",
+  slug: "default-coffee-club",
+  description: "",
+  is_active: true,
+};
+
+const SAMPLE_MEMBERSHIP = {
+  group_id: "group-1",
+  group: SAMPLE_GROUP,
+  group_role: "member" as const,
+  coffee_roles: ["coffee_dealer" as const, "coffee_brewer" as const, "coffee_taster" as const],
+  member_count: 1,
+  joined_at: "2026-12-01T00:00:00Z",
 };
 
 const SAMPLE_PROFILE: UserProfileOut = {
@@ -30,11 +57,11 @@ const SAMPLE_PROFILE: UserProfileOut = {
   avatar_url: null,
   preferred_language: "es",
   knowledge_level: 2,
-  default_group: {
-    id: "group-1",
-    name: "Club de Café",
-    slug: "default-coffee-club",
-  },
+  is_platform_admin: false,
+  active_group: SAMPLE_GROUP,
+  active_membership: SAMPLE_MEMBERSHIP,
+  memberships: [SAMPLE_MEMBERSHIP],
+  pending_invites_count: 0,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
 };

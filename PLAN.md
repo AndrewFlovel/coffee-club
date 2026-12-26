@@ -517,13 +517,13 @@ flowchart LR
 **Goal:** Deliver the complete multi-group, onboarding, invitation, role-management, Platform Admin, and role-gated domain UX in `frontend/` with full Spanish/English localization and Vitest coverage.
 
 ### Tasks
-- [ ] Extend `frontend/src/api/{types.ts, client.ts}` with v2.0 schemas, `X-Group-Id` header synchronization, `ApiClientError.code`, and methods for `/groups/*`, `/invites/*`, `/admin/groups/*`, and tasting moderation.
-- [ ] Extend `frontend/src/contexts/AppContext.tsx` with `activeGroup`, `activeMembership`, `memberships`, `pendingInvitesCount`, `switchActiveGroup()`, permission helpers (`canCreateCoffee`, `canCreateBrew`, `canTaste`, `isGroupOwnerOrAdmin`, `isGroupOwner`), and Realtime re-subscription on group switch.
-- [ ] Add `OnboardingPage.tsx` (in-app pending `email` invites + manual code input), `JoinInvitePage.tsx` (`/join/:code` with `sessionStorage` preservation across login/verification), and `GroupSwitcher.tsx` inside `AppShell.tsx`.
-- [ ] Add `GroupManagementPage.tsx` (Members tab with inline `CoffeeRole` toggles + Owner `GroupRole` selector + remove/leave; Invites tab with zero-SMTP copy/share links, status badges, and revoke; Settings tab with edit/archive) and `PlatformAdminGroupsPage.tsx` (Platform Admin group creation, archive toggle, and Owner assignment).
-- [ ] Update `CoffeesPage`, `CoffeeDetailPage`, `BrewsPage`, `BrewDetailPage`, and `ProfilePage` with role-gated actions, moderation delete on tastings, archived-group read-only banner, and **My Groups & Roles** profile section.
-- [ ] Add complete `es` and `en` translation keys in `frontend/src/i18n/locales/{es,en}/common.json` covering all new flows, roles, and `ErrorOut.code` messages.
-- [ ] Add Vitest + Testing Library suites for `VerifyEmailPage`, `OnboardingPage`, `JoinInvitePage`, `GroupSwitcher`, `GroupManagementPage`, `PlatformAdminGroupsPage`, role-gated domain views, and `es`/`en` switching.
+- [x] Extend `frontend/src/api/{types.ts, client.ts}` with v2.0 schemas, `X-Group-Id` header synchronization, `ApiClientError.code`, and methods for `/groups/*`, `/invites/*`, `/admin/groups/*`, and tasting moderation.
+- [x] Extend `frontend/src/contexts/AppContext.tsx` with `activeGroup`, `activeMembership`, `memberships`, `pendingInvitesCount`, `switchActiveGroup()`, permission helpers (`canCreateCoffee`, `canCreateBrew`, `canTaste`, `isGroupOwnerOrAdmin`, `isGroupOwner`), and Realtime re-subscription on group switch.
+- [x] Add `OnboardingPage.tsx` (in-app pending `email` invites + manual code input), `JoinInvitePage.tsx` (`/join/:code` with `sessionStorage` preservation across login/verification), and `GroupSwitcher.tsx` inside `AppShell.tsx`.
+- [x] Add `GroupManagementPage.tsx` (Members tab with inline `CoffeeRole` toggles + Owner `GroupRole` selector + remove/leave; Invites tab with zero-SMTP copy/share links, status badges, and revoke; Settings tab with edit/archive) and `PlatformAdminGroupsPage.tsx` (Platform Admin group creation, archive toggle, and Owner assignment).
+- [x] Update `CoffeesPage`, `CoffeeDetailPage`, `BrewsPage`, `BrewDetailPage`, and `ProfilePage` with role-gated actions, moderation delete on tastings, archived-group read-only banner, and **My Groups & Roles** profile section.
+- [x] Add complete `es` and `en` translation keys in `frontend/src/i18n/locales/{es,en}/common.json` covering all new flows, roles, and `ErrorOut.code` messages.
+- [x] Add Vitest + Testing Library suites for `VerifyEmailPage`, `OnboardingPage`, `JoinInvitePage`, `GroupSwitcher`, `GroupManagementPage`, `PlatformAdminGroupsPage`, role-gated domain views, and `es`/`en` switching.
 
 ### Files Created / Updated
 - `frontend/src/api/{types.ts, client.ts}`, `frontend/src/contexts/AppContext.tsx`, `frontend/src/App.tsx`

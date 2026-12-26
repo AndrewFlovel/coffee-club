@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Coffee, Loader2, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Coffee, Loader2, Sparkles, Ticket } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
@@ -11,12 +11,14 @@ import {
   signInWithGoogle,
   signUpWithEmail,
 } from "../lib/firebase";
+import { getPendingInviteCode } from "../utils/pendingInvite";
 
 export function LoginPage() {
   const { t } = useTranslation();
   const { firebaseConfigured, language } = useApp();
   const [searchParams] = useSearchParams();
   const showVerifiedBanner = searchParams.get("verified") === "1";
+  const pendingInviteCode = getPendingInviteCode();
 
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [displayName, setDisplayName] = useState("");
@@ -91,6 +93,16 @@ export function LoginPage() {
               >
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <p>{t("auth.verifiedBanner")}</p>
+              </div>
+            )}
+
+            {pendingInviteCode && (
+              <div
+                role="status"
+                className="mb-5 flex items-start gap-2.5 rounded-2xl border border-terracotta/30 bg-crema-soft p-4 text-xs font-semibold text-roast"
+              >
+                <Ticket className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" aria-hidden="true" />
+                <p>{t("auth.pendingInviteBanner", { code: pendingInviteCode })}</p>
               </div>
             )}
 

@@ -2,6 +2,7 @@ import i18n, { normalizeLanguage } from "../i18n";
 import { getCurrentIdToken } from "../lib/firebase";
 import type {
   ApiMetaOut,
+  AssignGroupOwnerIn,
   BrewRoundDetailOut,
   BrewRoundIn,
   BrewRoundOut,
@@ -13,8 +14,20 @@ import type {
   CoffeePatchIn,
   CupTastingOut,
   CupTastingUpsertIn,
+  GroupCreateIn,
+  GroupDetailOut,
+  GroupInviteCreateIn,
+  GroupInviteOut,
+  GroupMemberOut,
+  GroupMemberPatchIn,
+  GroupPatchIn,
   GroupSummaryOut,
+  InvitePreviewOut,
+  InviteStatus,
   Language,
+  MyGroupMembershipOut,
+  PendingInviteOut,
+  PlatformGroupSummaryOut,
   SignedUploadIn,
   SignedUploadOut,
   TastingAgentQuestionsOut,
@@ -46,6 +59,7 @@ export interface ApiClientOptions {
   baseUrl?: string;
   getLanguage?: () => Language;
   getIdToken?: () => Promise<string | null>;
+  getActiveGroupId?: () => string | null;
   fetchImpl?: typeof fetch;
 }
 
@@ -101,12 +115,16 @@ function extractErrorMessage(payload: unknown, fallbackStatus: number): string {
 }
 
 export function createApiClient(options: ApiClientOptions = {}) {
+  let activeGroupId: string | null = null;
+
   const resolveBaseUrl = () => {
     const raw = options.baseUrl ?? import.meta.env.VITE_API_BASE_URL ?? "";
     return raw.trim().replace(/\/+$/, "");
   };
   const resolveLanguage = options.getLanguage ?? (() => normalizeLanguage(i18n.language));
   const resolveToken = options.getIdToken ?? (() => getCurrentIdToken(false));
+  const resolveGroupId = () =>
+    options.getActiveGroupId ? options.getActiveGroupId() : activeGroupId;
   const fetchFn = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
   async function request<T>(
@@ -117,6 +135,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       body?: unknown;
       authRequired?: boolean;
       languageOverride?: Language;
+      groupIdOverride?: string | null;
     } = {},
   ): Promise<T> {
     const method = init.method ?? "GET";
@@ -131,6 +150,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
       headers.Authorization = `Bearer ${token}`;
     } else if (init.authRequired !== false) {
       // Still allow backend to return localized 401 if called without token.
+    }
+
+    const effectiveGroupId =
+      init.groupIdOverride !== undefined ? init.groupIdOverride : resolveGroupId();
+    if (effectiveGroupId) {
+      headers["X-Group-Id"] = effectiveGroupId;
     }
 
     let serializedBody: string | undefined;
@@ -172,15 +197,24 @@ export function createApiClient(options: ApiClientOptions = {}) {
   }
 
   return {
+    setActiveGroupId(groupId: string | null): void {
+      activeGroupId = groupId && groupId.trim() ? groupId.trim() : null;
+    },
+
+    getActiveGroupId(): string | null {
+      return resolveGroupId();
+    },
+
     getMeta(languageOverride?: Language): Promise<ApiMetaOut> {
       return request<ApiMetaOut>("/meta", {
         authRequired: false,
         languageOverride,
+        groupIdOverride: null,
       });
     },
 
     getMe(): Promise<UserProfileOut> {
-      return request<UserProfileOut>("/me");
+      return request<UserProfileOut>("/me", { groupIdOverride: null });
     },
 
     updateMe(payload: UserProfileUpdateIn): Promise<UserProfileOut> {
@@ -197,13 +231,155 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (payload.knowledge_level !== undefined) {
         cleaned.knowledge_level = payload.knowledge_level;
       }
+      if (payload.active_group_id !== undefined) {
+        cleaned.active_group_id = payload.active_group_id;
+      }
       return request<UserProfileOut>("/me", {
         method: "PATCH",
         body: cleaned,
         languageOverride: payload.preferred_language,
+        groupIdOverride: null,
       });
     },
 
+    // --- Group Management & Membership ---
+    listMyGroups(): Promise<MyGroupMembershipOut[]> {
+      return request<MyGroupMembershipOut[]>("/groups", { groupIdOverride: null });
+    },
+
+    createGroup(payload: GroupCreateIn): Promise<GroupDetailOut> {
+      return request<GroupDetailOut>("/groups", {
+        method: "POST",
+        body: payload,
+        groupIdOverride: null,
+      });
+    },
+
+    getGroupDetail(groupId: string): Promise<GroupDetailOut> {
+      return request<GroupDetailOut>(`/groups/${encodeURIComponent(groupId)}`, {
+        groupIdOverride: null,
+      });
+    },
+
+    updateGroup(groupId: string, payload: GroupPatchIn): Promise<GroupDetailOut> {
+      return request<GroupDetailOut>(`/groups/${encodeURIComponent(groupId)}`, {
+        method: "PATCH",
+        body: payload,
+        groupIdOverride: null,
+      });
+    },
+
+    listGroupMembers(groupId: string): Promise<GroupMemberOut[]> {
+      return request<GroupMemberOut[]>(`/groups/${encodeURIComponent(groupId)}/members`, {
+        groupIdOverride: null,
+      });
+    },
+
+    updateGroupMember(
+      groupId: string,
+      userId: string,
+      payload: GroupMemberPatchIn,
+    ): Promise<GroupMemberOut> {
+      return request<GroupMemberOut>(
+        `/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`,
+        {
+          method: "PATCH",
+          body: payload,
+          groupIdOverride: null,
+        },
+      );
+    },
+
+    leaveGroup(groupId: string): Promise<void> {
+      return request<void>(`/groups/${encodeURIComponent(groupId)}/members/me`, {
+        method: "DELETE",
+        groupIdOverride: null,
+      });
+    },
+
+    removeGroupMember(groupId: string, userId: string): Promise<void> {
+      return request<void>(
+        `/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`,
+        {
+          method: "DELETE",
+          groupIdOverride: null,
+        },
+      );
+    },
+
+    // --- Invitations (Zero-SMTP) ---
+    listGroupInvites(
+      groupId: string,
+      params?: { status?: InviteStatus },
+    ): Promise<GroupInviteOut[]> {
+      return request<GroupInviteOut[]>(`/groups/${encodeURIComponent(groupId)}/invites`, {
+        query: params,
+        groupIdOverride: null,
+      });
+    },
+
+    createGroupInvite(groupId: string, payload: GroupInviteCreateIn): Promise<GroupInviteOut> {
+      return request<GroupInviteOut>(`/groups/${encodeURIComponent(groupId)}/invites`, {
+        method: "POST",
+        body: payload,
+        groupIdOverride: null,
+      });
+    },
+
+    revokeGroupInvite(groupId: string, inviteId: string): Promise<void> {
+      return request<void>(
+        `/groups/${encodeURIComponent(groupId)}/invites/${encodeURIComponent(inviteId)}`,
+        {
+          method: "DELETE",
+          groupIdOverride: null,
+        },
+      );
+    },
+
+    listPendingInvites(): Promise<PendingInviteOut[]> {
+      return request<PendingInviteOut[]>("/invites/pending", { groupIdOverride: null });
+    },
+
+    previewInvite(code: string): Promise<InvitePreviewOut> {
+      return request<InvitePreviewOut>(`/invites/${encodeURIComponent(code)}/preview`, {
+        groupIdOverride: null,
+      });
+    },
+
+    acceptInvite(code: string): Promise<MyGroupMembershipOut> {
+      return request<MyGroupMembershipOut>(`/invites/${encodeURIComponent(code)}/accept`, {
+        method: "POST",
+        groupIdOverride: null,
+      });
+    },
+
+    declineInvite(inviteId: string): Promise<void> {
+      return request<void>(`/invites/${encodeURIComponent(inviteId)}/decline`, {
+        method: "POST",
+        groupIdOverride: null,
+      });
+    },
+
+    // --- Platform Admin ---
+    adminListGroups(params?: { is_active?: boolean }): Promise<PlatformGroupSummaryOut[]> {
+      return request<PlatformGroupSummaryOut[]>("/admin/groups", {
+        query: params,
+        groupIdOverride: null,
+      });
+    },
+
+    adminAssignGroupOwner(
+      groupId: string,
+      payload: AssignGroupOwnerIn,
+    ): Promise<GroupMemberOut> {
+      return request<GroupMemberOut>(`/admin/groups/${encodeURIComponent(groupId)}/owners`, {
+        method: "POST",
+        body: payload,
+        groupIdOverride: null,
+      });
+    },
+
+    // --- Domain Endpoints (Active-Group Scoped via X-Group-Id) ---
     createSignedUploadUrl(payload: SignedUploadIn): Promise<SignedUploadOut> {
       return request<SignedUploadOut>("/uploads/signed-url", {
         method: "POST",
@@ -295,6 +471,15 @@ export function createApiClient(options: ApiClientOptions = {}) {
       return request<void>(`/brews/${encodeURIComponent(brewId)}/tastings/me`, {
         method: "DELETE",
       });
+    },
+
+    moderateDeleteTasting(brewId: string, tastingId: string): Promise<void> {
+      return request<void>(
+        `/brews/${encodeURIComponent(brewId)}/tastings/${encodeURIComponent(tastingId)}`,
+        {
+          method: "DELETE",
+        },
+      );
     },
 
     getGuidedTastingQuestions(

@@ -27,7 +27,17 @@ export function BrewDetailPage() {
   const { brewId } = useParams<{ brewId: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { profile, language, grindSizeLabel, milkTypeLabel, realtimeTicks } = useApp();
+  const {
+    profile,
+    language,
+    grindSizeLabel,
+    milkTypeLabel,
+    realtimeTicks,
+    activeGroup,
+    canTaste,
+    isGroupOwnerOrAdmin,
+    isActiveGroupArchived,
+  } = useApp();
 
   const [brew, setBrew] = useState<BrewRoundDetailOut | null>(null);
   const [coffees, setCoffees] = useState<CoffeeOut[]>([]);
@@ -56,7 +66,7 @@ export function BrewDetailPage() {
 
   useEffect(() => {
     void loadBrew();
-  }, [loadBrew, realtimeTicks.brews, realtimeTicks.tastings]);
+  }, [loadBrew, realtimeTicks.brews, realtimeTicks.tastings, activeGroup?.id]);
 
   const myTasting = useMemo(() => {
     if (!brew || !profile) return null;
@@ -99,8 +109,20 @@ export function BrewDetailPage() {
     );
   }
 
-  const isOwner = profile?.id === brew.logged_by.id;
+  const canEditBrew = brew.can_edit && !isActiveGroupArchived;
+  const canDeleteBrew = brew.can_delete && !isActiveGroupArchived;
   const brewPhotoUrl = getStoragePublicUrl(brew.brew_image_path);
+
+  const handleModerateDeleteTasting = async (tastingId: string, tasterName: string) => {
+    if (!window.confirm(t("tastings.moderateDeleteConfirm", { name: tasterName }))) return;
+    setError(null);
+    try {
+      await apiClient.moderateDeleteTasting(brew.id, tastingId);
+      await loadBrew();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error");
+    }
+  };
 
   const handleDeleteBrew = async () => {
     if (!window.confirm(t("brews.deleteConfirm"))) return;
@@ -222,27 +244,31 @@ export function BrewDetailPage() {
               />
             </div>
 
-            {isOwner && (
+            {(canEditBrew || canDeleteBrew) && (
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditModalOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-border bg-white px-3 py-1.5 text-xs font-semibold text-espresso hover:bg-oat"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  {t("app.edit")}
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => {
-                    void handleDeleteBrew();
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-berry/25 bg-white px-3 py-1.5 text-xs font-semibold text-berry hover:bg-berry-soft"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("app.delete")}
-                </button>
+                {canEditBrew && (
+                  <button
+                    type="button"
+                    onClick={() => setEditModalOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-border bg-white px-3 py-1.5 text-xs font-semibold text-espresso hover:bg-oat"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    {t("app.edit")}
+                  </button>
+                )}
+                {canDeleteBrew && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => {
+                      void handleDeleteBrew();
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-berry/25 bg-white px-3 py-1.5 text-xs font-semibold text-berry hover:bg-berry-soft"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t("app.delete")}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -260,16 +286,29 @@ export function BrewDetailPage() {
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="lg:col-span-7">
-          <GuidedTastingPanel
-            brewId={brew.id}
-            existingTasting={myTasting}
-            onTastingSaved={() => {
-              void loadBrew();
-            }}
-            onTastingDeleted={() => {
-              void loadBrew();
-            }}
-          />
+          {canTaste ? (
+            <GuidedTastingPanel
+              brewId={brew.id}
+              existingTasting={myTasting}
+              onTastingSaved={() => {
+                void loadBrew();
+              }}
+              onTastingDeleted={() => {
+                void loadBrew();
+              }}
+            />
+          ) : (
+            <section className="rounded-3xl border border-dashed border-stone-border bg-white/80 p-8 text-center">
+              <h2 className="font-display text-xl font-bold text-espresso">
+                {t("tastings.sectionTitle")}
+              </h2>
+              <p className="mt-2 text-sm text-hazelnut">
+                {isActiveGroupArchived
+                  ? t("tastings.cannotTasteArchivedHint")
+                  : t("tastings.cannotTasteRoleHint")}
+              </p>
+            </section>
+          )}
         </div>
 
         <section className="space-y-4 rounded-3xl border border-stone-border bg-white p-6 shadow-xs lg:col-span-5">
@@ -341,6 +380,24 @@ export function BrewDetailPage() {
                       <p className="mt-2.5 text-xs leading-relaxed text-espresso/90">
                         {tasting.comments}
                       </p>
+                    )}
+
+                    {!isMine && isGroupOwnerOrAdmin && !isActiveGroupArchived && (
+                      <div className="mt-3 flex justify-end border-t border-stone-border/60 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleModerateDeleteTasting(
+                              tasting.id,
+                              tasting.taster.display_name,
+                            );
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-berry hover:bg-berry-soft"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          {t("tastings.moderateDeleteButton")}
+                        </button>
+                      </div>
                     )}
                   </article>
                 );

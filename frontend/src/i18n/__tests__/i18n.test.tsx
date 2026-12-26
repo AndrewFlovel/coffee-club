@@ -70,6 +70,20 @@ describe("i18n Spanish primary / English switchable behavior", () => {
           label: lang === "en" ? "No prior experience" : "Sin experiencia previa",
         },
       ],
+      group_roles: [
+        {
+          value: "owner",
+          label: lang === "en" ? "Owner" : "Propietario",
+          description: "Full control",
+        },
+      ],
+      coffee_roles: [
+        {
+          value: "coffee_taster",
+          label: lang === "en" ? "Coffee Taster" : "Catador",
+          description: "Logs tastings",
+        },
+      ],
     }));
 
     const user = userEvent.setup();

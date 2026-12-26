@@ -21,6 +21,22 @@ export type UploadBucket = "coffee-bags" | "brew-logs";
 
 export type UploadContentType = "image/jpeg" | "image/png" | "image/webp";
 
+export type GroupRole = "owner" | "admin" | "member";
+
+export type CoffeeRole = "coffee_dealer" | "coffee_brewer" | "coffee_taster";
+
+export const COFFEE_ROLE_ORDER: readonly CoffeeRole[] = [
+  "coffee_dealer",
+  "coffee_brewer",
+  "coffee_taster",
+] as const;
+
+export type InviteType = "link" | "email";
+
+export type InviteStatus = "active" | "expired" | "exhausted" | "revoked" | "declined";
+
+export type AssignableInviteGroupRole = "member" | "admin";
+
 export function resolveKnowledgeTier(level: number): KnowledgeTier {
   if (level <= 1) return "beginner";
   if (level <= 3) return "intermediate";
@@ -31,12 +47,23 @@ export interface GroupOut {
   id: string;
   name: string;
   slug: string;
+  description: string;
+  is_active: boolean;
 }
 
 export interface UserSummaryOut {
   id: string;
   display_name: string;
   avatar_url: string | null;
+}
+
+export interface MyGroupMembershipOut {
+  group_id: string;
+  group: GroupOut;
+  group_role: GroupRole;
+  coffee_roles: CoffeeRole[];
+  member_count: number;
+  joined_at: string;
 }
 
 export interface UserProfileOut {
@@ -47,7 +74,11 @@ export interface UserProfileOut {
   avatar_url: string | null;
   preferred_language: Language;
   knowledge_level: number;
-  default_group: GroupOut;
+  is_platform_admin: boolean;
+  active_group: GroupOut | null;
+  active_membership: MyGroupMembershipOut | null;
+  memberships: MyGroupMembershipOut[];
+  pending_invites_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -57,6 +88,7 @@ export interface UserProfileUpdateIn {
   avatar_url?: string | null;
   preferred_language?: Language;
   knowledge_level?: number;
+  active_group_id?: string;
 }
 
 export interface LanguageOptionOut {
@@ -67,6 +99,12 @@ export interface LanguageOptionOut {
 export interface ChoiceOptionOut {
   value: string;
   label: string;
+}
+
+export interface RoleOptionOut {
+  value: string;
+  label: string;
+  description: string;
 }
 
 export interface DrinkPreparationOptionOut {
@@ -88,6 +126,116 @@ export interface ApiMetaOut {
   milk_types: ChoiceOptionOut[];
   drink_preparations: DrinkPreparationOptionOut[];
   knowledge_levels: KnowledgeLevelOptionOut[];
+  group_roles: RoleOptionOut[];
+  coffee_roles: RoleOptionOut[];
+}
+
+export interface GroupCreateIn {
+  name: string;
+  slug?: string | null;
+  description?: string;
+  owner_email?: string | null;
+  initial_owner_coffee_roles?: CoffeeRole[];
+}
+
+export interface GroupPatchIn {
+  name?: string;
+  description?: string;
+  is_active?: boolean;
+}
+
+export interface GroupDetailOut extends GroupOut {
+  member_count: number;
+  owner_count: number;
+  created_by: UserSummaryOut | null;
+  my_membership: MyGroupMembershipOut | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupMemberOut {
+  id: string;
+  group_id: string;
+  user: UserSummaryOut;
+  email: string;
+  group_role: GroupRole;
+  coffee_roles: CoffeeRole[];
+  invited_by: UserSummaryOut | null;
+  joined_at: string;
+  updated_at: string;
+}
+
+export interface GroupMemberPatchIn {
+  group_role?: GroupRole;
+  coffee_roles?: CoffeeRole[];
+}
+
+export interface GroupInviteCreateIn {
+  invite_type: InviteType;
+  invited_email?: string | null;
+  assigned_group_role?: AssignableInviteGroupRole;
+  assigned_coffee_roles?: CoffeeRole[];
+  max_uses?: number | null;
+  expires_in_days?: number | null;
+}
+
+export interface GroupInviteOut {
+  id: string;
+  group_id: string;
+  code: string;
+  join_path: string;
+  invite_type: InviteType;
+  invited_email: string | null;
+  assigned_group_role: GroupRole;
+  assigned_coffee_roles: CoffeeRole[];
+  max_uses: number | null;
+  use_count: number;
+  status: InviteStatus;
+  expires_at: string | null;
+  revoked_at: string | null;
+  declined_at: string | null;
+  created_by: UserSummaryOut | null;
+  created_at: string;
+}
+
+export interface PendingInviteOut {
+  id: string;
+  code: string;
+  join_path: string;
+  group: GroupOut;
+  assigned_group_role: GroupRole;
+  assigned_coffee_roles: CoffeeRole[];
+  expires_at: string | null;
+  invited_by: UserSummaryOut | null;
+  created_at: string;
+}
+
+export interface InvitePreviewOut {
+  id: string;
+  code: string;
+  invite_type: InviteType;
+  group: GroupOut;
+  member_count: number;
+  assigned_group_role: GroupRole;
+  assigned_coffee_roles: CoffeeRole[];
+  status: InviteStatus;
+  expires_at: string | null;
+  invited_by: UserSummaryOut | null;
+  already_member: boolean;
+}
+
+export interface PlatformGroupSummaryOut extends GroupOut {
+  member_count: number;
+  owner_count: number;
+  created_by: UserSummaryOut | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssignGroupOwnerIn {
+  email?: string | null;
+  user_id?: string | null;
+  coffee_roles?: CoffeeRole[];
 }
 
 export interface SignedUploadIn {
@@ -179,6 +327,8 @@ export interface BrewRoundOut {
   total_cups: number;
   tasting_count: number;
   average_rating: number | null;
+  can_edit: boolean;
+  can_delete: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -260,6 +410,7 @@ export interface CoffeeFiltersOut {
 
 export interface CoffeeDetailOut extends CoffeeOut {
   brew_count: number;
+  can_edit: boolean;
   can_delete: boolean;
   filters: CoffeeFiltersOut;
   participated_brews: BrewRoundOut[];

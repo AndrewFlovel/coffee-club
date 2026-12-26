@@ -15,7 +15,7 @@ type CoffeeTab = "active" | "archived" | "all";
 
 export function CoffeesPage() {
   const { t } = useTranslation();
-  const { language, realtimeTicks } = useApp();
+  const { language, realtimeTicks, activeGroup, canCreateCoffee, isActiveGroupArchived } = useApp();
 
   const [tab, setTab] = useState<CoffeeTab>("active");
   const [coffees, setCoffees] = useState<CoffeeOut[]>([]);
@@ -41,7 +41,7 @@ export function CoffeesPage() {
 
   useEffect(() => {
     void loadCoffees();
-  }, [loadCoffees, realtimeTicks.coffees]);
+  }, [loadCoffees, realtimeTicks.coffees, activeGroup?.id]);
 
   const emptyMessage =
     tab === "active"
@@ -60,14 +60,22 @@ export function CoffeesPage() {
           <p className="mt-1 text-sm text-hazelnut">{t("coffees.subtitle")}</p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalOpen(true)}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-terracotta-dark"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {t("coffees.newCoffee")}
-        </button>
+        <div className="flex flex-col items-end gap-1">
+          <button
+            type="button"
+            disabled={!canCreateCoffee}
+            onClick={() => setModalOpen(true)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-terracotta-dark disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {t("coffees.newCoffee")}
+          </button>
+          {!canCreateCoffee && (
+            <p className="text-[11px] font-medium text-hazelnut">
+              {isActiveGroupArchived ? t("roles.archivedReadOnly") : t("roles.needCoffeeDealer")}
+            </p>
+          )}
+        </div>
       </div>
 
       <div className="inline-flex rounded-xl border border-stone-border bg-oat/80 p-1 text-xs font-semibold">

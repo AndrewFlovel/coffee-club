@@ -51,6 +51,8 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
         { label: "Espresso Tonic", category: "specialty" },
       ],
       knowledge_levels: [],
+      group_roles: [],
+      coffee_roles: [],
     });
 
     const signedSpy = vi.spyOn(apiClient, "createSignedUploadUrl").mockResolvedValue({
@@ -86,6 +88,8 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
       total_cups: 0,
       tasting_count: 0,
       average_rating: null,
+      can_edit: true,
+      can_delete: true,
       created_at: "2026-12-20T12:00:00Z",
       updated_at: "2026-12-20T12:00:00Z",
     });
@@ -176,7 +180,25 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
       milk_types: [{ value: "oat", label: "Leche de avena" }],
       drink_preparations: [{ label: "Capuchino", category: "milk" }],
       knowledge_levels: [],
+      group_roles: [],
+      coffee_roles: [],
     });
+
+    const sampleGroup = {
+      id: "group-1",
+      name: "Club de Café",
+      slug: "default-coffee-club",
+      description: "",
+      is_active: true,
+    };
+    const sampleMembership = {
+      group_id: "group-1",
+      group: sampleGroup,
+      group_role: "member" as const,
+      coffee_roles: ["coffee_dealer" as const, "coffee_brewer" as const, "coffee_taster" as const],
+      member_count: 1,
+      joined_at: "2026-12-01T00:00:00Z",
+    };
 
     vi.spyOn(apiClient, "getMe").mockResolvedValue({
       id: "user-1",
@@ -186,11 +208,11 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
       avatar_url: null,
       preferred_language: "es",
       knowledge_level: 2,
-      default_group: {
-        id: "group-1",
-        name: "Club de Café",
-        slug: "default-coffee-club",
-      },
+      is_platform_admin: false,
+      active_group: sampleGroup,
+      active_membership: sampleMembership,
+      memberships: [sampleMembership],
+      pending_invites_count: 0,
       created_at: "2026-12-01T00:00:00Z",
       updated_at: "2026-12-01T00:00:00Z",
     });
@@ -198,6 +220,7 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
     const detailPayload: CoffeeDetailOut = {
       ...SAMPLE_COFFEE,
       brew_count: 1,
+      can_edit: true,
       can_delete: false,
       filters: {
         applied: {
@@ -230,6 +253,8 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
           total_cups: 2,
           tasting_count: 1,
           average_rating: 4.5,
+          can_edit: true,
+          can_delete: true,
           created_at: "2026-12-16T10:00:00Z",
           updated_at: "2026-12-16T10:00:00Z",
         },
@@ -299,6 +324,8 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
         { label: "Espresso Tonic", category: "specialty" },
       ],
       knowledge_levels: [],
+      group_roles: [],
+      coffee_roles: [],
     });
 
     const createBrewSpy = vi.spyOn(apiClient, "createBrew").mockResolvedValue({
@@ -319,6 +346,8 @@ describe("Brewing Rounds form & Coffee Detail flows", () => {
       total_cups: 0,
       tasting_count: 0,
       average_rating: null,
+      can_edit: true,
+      can_delete: true,
       created_at: "2026-12-20T12:00:00Z",
       updated_at: "2026-12-20T12:00:00Z",
     });

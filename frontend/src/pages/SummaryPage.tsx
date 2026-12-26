@@ -31,7 +31,7 @@ function firstOfMonthIso(): string {
 
 export function SummaryPage() {
   const { t } = useTranslation();
-  const { language, realtimeTicks } = useApp();
+  const { language, realtimeTicks, activeGroup } = useApp();
 
   const [preset, setPreset] = useState<DatePreset | null>("allTime");
   const [fromDate, setFromDate] = useState("");
@@ -80,6 +80,7 @@ export function SummaryPage() {
     realtimeTicks.coffees,
     realtimeTicks.brews,
     realtimeTicks.tastings,
+    activeGroup?.id,
   ]);
 
   const maxUserCups = summary?.cups_per_user[0]?.total_cups ?? 1;

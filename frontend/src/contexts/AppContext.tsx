@@ -12,9 +12,13 @@ import {
 import { ApiClientError, apiClient } from "../api/client";
 import {
   type ApiMetaOut,
+  type CoffeeRole,
   type GrindSize,
+  type GroupOut,
+  type GroupRole,
   type Language,
   type MilkType,
+  type MyGroupMembershipOut,
   type UserProfileOut,
   type UserProfileUpdateIn,
   resolveKnowledgeTier,
@@ -96,6 +100,40 @@ const FALLBACK_META: Record<Language, ApiMetaOut> = {
         label: "Experto / Q-Grader (análisis sensorial técnico)",
       },
     ],
+    group_roles: [
+      {
+        value: "owner",
+        label: "Propietario",
+        description: "Control total del grupo, miembros y archivo.",
+      },
+      {
+        value: "admin",
+        label: "Administrador",
+        description: "Invita miembros, asigna roles de café y modera contenido.",
+      },
+      {
+        value: "member",
+        label: "Miembro",
+        description: "Lee el historial y actúa según sus roles de café.",
+      },
+    ],
+    coffee_roles: [
+      {
+        value: "coffee_dealer",
+        label: "Proveedor de Café",
+        description: "Registra y gestiona sus cafés de la semana.",
+      },
+      {
+        value: "coffee_brewer",
+        label: "Preparador / Barista",
+        description: "Registra y gestiona sus rondas de preparación.",
+      },
+      {
+        value: "coffee_taster",
+        label: "Catador",
+        description: "Registra catas y usa la cata guiada por IA.",
+      },
+    ],
   },
   en: {
     language: "en",
@@ -155,6 +193,40 @@ const FALLBACK_META: Record<Language, ApiMetaOut> = {
         label: "Expert / Q-Grader (technical sensory analysis)",
       },
     ],
+    group_roles: [
+      {
+        value: "owner",
+        label: "Owner",
+        description: "Full control over group settings, members, and archiving.",
+      },
+      {
+        value: "admin",
+        label: "Admin",
+        description: "Invites members, assigns coffee roles, and moderates content.",
+      },
+      {
+        value: "member",
+        label: "Member",
+        description: "Reads group history and participates based on assigned coffee roles.",
+      },
+    ],
+    coffee_roles: [
+      {
+        value: "coffee_dealer",
+        label: "Coffee Dealer",
+        description: "Creates and manages their own coffees of the week.",
+      },
+      {
+        value: "coffee_brewer",
+        label: "Coffee Brewer",
+        description: "Creates and manages their own brewing rounds.",
+      },
+      {
+        value: "coffee_taster",
+        label: "Coffee Taster",
+        description: "Logs cup tastings and uses the AI-guided tasting flow.",
+      },
+    ],
   },
 };
 
@@ -165,6 +237,10 @@ export interface AppContextValue {
   grindSizeLabel: (value: GrindSize | string) => string;
   milkTypeLabel: (value: MilkType | string | null | undefined) => string | null;
   knowledgeLevelLabel: (level: number) => string;
+  groupRoleLabel: (role: GroupRole | string) => string;
+  groupRoleDescription: (role: GroupRole | string) => string;
+  coffeeRoleLabel: (role: CoffeeRole | string) => string;
+  coffeeRoleDescription: (role: CoffeeRole | string) => string;
   firebaseConfigured: boolean;
   authLoading: boolean;
   firebaseUser: AuthUserSummary | null;
@@ -172,6 +248,19 @@ export interface AppContextValue {
   reloadVerificationStatus: () => Promise<boolean>;
   profile: UserProfileOut | null;
   profileError: string | null;
+  activeGroup: GroupOut | null;
+  activeMembership: MyGroupMembershipOut | null;
+  memberships: MyGroupMembershipOut[];
+  pendingInvitesCount: number;
+  isPlatformAdmin: boolean;
+  isActiveGroupArchived: boolean;
+  hasCoffeeRole: (role: CoffeeRole) => boolean;
+  isGroupOwner: boolean;
+  isGroupOwnerOrAdmin: boolean;
+  canCreateCoffee: boolean;
+  canCreateBrew: boolean;
+  canTaste: boolean;
+  switchActiveGroup: (groupId: string) => Promise<UserProfileOut>;
   refreshProfile: () => Promise<void>;
   updateProfile: (patch: UserProfileUpdateIn) => Promise<UserProfileOut>;
   setKnowledgeLevel: (level: number) => Promise<UserProfileOut | null>;
@@ -200,6 +289,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "en"),
   );
 
+  const applyProfile = useCallback((nextProfile: UserProfileOut | null) => {
+    apiClient.setActiveGroupId(nextProfile?.active_group?.id ?? null);
+    setProfile(nextProfile);
+  }, []);
+
   const fetchMetaForLanguage = useCallback(async (targetLang: Language) => {
     setMeta((prev) => (prev.language === targetLang ? prev : FALLBACK_META[targetLang]));
     try {
@@ -215,9 +309,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ? remoteMeta.drink_preparations
             : FALLBACK_META[targetLang].drink_preparations,
         knowledge_levels:
-          remoteMeta.knowledge_levels.length > 0
+          remoteMeta.knowledge_levels && remoteMeta.knowledge_levels.length > 0
             ? remoteMeta.knowledge_levels
             : FALLBACK_META[targetLang].knowledge_levels,
+        group_roles:
+          remoteMeta.group_roles && remoteMeta.group_roles.length > 0
+            ? remoteMeta.group_roles
+            : FALLBACK_META[targetLang].group_roles,
+        coffee_roles:
+          remoteMeta.coffee_roles && remoteMeta.coffee_roles.length > 0
+            ? remoteMeta.coffee_roles
+            : FALLBACK_META[targetLang].coffee_roles,
       });
     } catch {
       setMeta(FALLBACK_META[targetLang]);
@@ -233,7 +335,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const me = await apiClient.getMe();
       setEmailVerificationRequiredState(false);
-      setProfile(me);
+      applyProfile(me);
 
       const currentLang = normalizeLanguage(i18n.language);
       if (!userManuallyPickedLangRef.current && me.preferred_language !== currentLang) {
@@ -243,7 +345,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } else if (userManuallyPickedLangRef.current && me.preferred_language !== currentLang) {
         try {
           const synced = await apiClient.updateMe({ preferred_language: currentLang });
-          setProfile(synced);
+          applyProfile(synced);
         } catch {
           // Non-fatal if background sync fails.
         }
@@ -254,27 +356,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
         err.status === 403 &&
         err.code === "email_not_verified"
       ) {
-        setProfile(null);
+        applyProfile(null);
         setProfileError(null);
         setEmailVerificationRequiredState(true);
         return;
       }
       setProfileError(err instanceof Error ? err.message : "Failed to load profile");
     }
-  }, []);
+  }, [applyProfile]);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuthState((user) => {
       setFirebaseUser(user);
       if (!user) {
-        setProfile(null);
+        applyProfile(null);
         setProfileError(null);
         setEmailVerificationRequiredState(false);
         setAuthLoading(false);
         return;
       }
       if (!user.emailVerified) {
-        setProfile(null);
+        applyProfile(null);
         setProfileError(null);
         setEmailVerificationRequiredState(true);
         setAuthLoading(false);
@@ -288,13 +390,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
 
     return unsubscribe;
-  }, [loadProfile]);
+  }, [loadProfile, applyProfile]);
 
   const reloadVerificationStatus = useCallback(async (): Promise<boolean> => {
     const refreshed = await reloadCurrentUser();
     setFirebaseUser(refreshed);
     if (!refreshed) {
-      setProfile(null);
+      applyProfile(null);
       setProfileError(null);
       setEmailVerificationRequiredState(false);
       return false;
@@ -311,7 +413,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     setEmailVerificationRequiredState(true);
     return false;
-  }, [loadProfile]);
+  }, [loadProfile, applyProfile]);
 
   const setLanguage = useCallback(
     async (nextLang: Language) => {
@@ -324,19 +426,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (profile && profile.preferred_language !== normalized) {
         try {
           const updated = await apiClient.updateMe({ preferred_language: normalized });
-          setProfile(updated);
+          applyProfile(updated);
         } catch {
           // Keep UI language switched even if network sync fails.
         }
       }
     },
-    [profile],
+    [profile, applyProfile],
   );
 
   const updateProfile = useCallback(
     async (patch: UserProfileUpdateIn) => {
       const updated = await apiClient.updateMe(patch);
-      setProfile(updated);
+      applyProfile(updated);
       if (patch.preferred_language && patch.preferred_language !== language) {
         userManuallyPickedLangRef.current = true;
         persistLanguagePreference(patch.preferred_language);
@@ -345,7 +447,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       return updated;
     },
-    [language],
+    [language, applyProfile],
+  );
+
+  const switchActiveGroup = useCallback(
+    async (groupId: string) => {
+      const updated = await apiClient.updateMe({ active_group_id: groupId });
+      applyProfile(updated);
+      return updated;
+    },
+    [applyProfile],
   );
 
   const setKnowledgeLevel = useCallback(
@@ -354,16 +465,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!profile) return null;
       if (profile.knowledge_level === clamped) return profile;
       const updated = await apiClient.updateMe({ knowledge_level: clamped });
-      setProfile(updated);
+      applyProfile(updated);
       return updated;
     },
-    [profile],
+    [profile, applyProfile],
   );
 
   const handleSignOut = useCallback(async () => {
     await signOutUser();
-    setProfile(null);
-  }, []);
+    applyProfile(null);
+  }, [applyProfile]);
 
   const grindSizeLabel = useCallback(
     (value: GrindSize | string) => {
@@ -394,8 +505,73 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [meta.knowledge_levels, language],
   );
 
+  const groupRoleLabel = useCallback(
+    (role: GroupRole | string) => {
+      const found = meta.group_roles?.find((option) => option.value === role);
+      if (found) return found.label;
+      const fallback = FALLBACK_META[language].group_roles.find((option) => option.value === role);
+      return fallback ? fallback.label : role;
+    },
+    [meta.group_roles, language],
+  );
+
+  const groupRoleDescription = useCallback(
+    (role: GroupRole | string) => {
+      const found = meta.group_roles?.find((option) => option.value === role);
+      if (found) return found.description;
+      const fallback = FALLBACK_META[language].group_roles.find((option) => option.value === role);
+      return fallback ? fallback.description : "";
+    },
+    [meta.group_roles, language],
+  );
+
+  const coffeeRoleLabel = useCallback(
+    (role: CoffeeRole | string) => {
+      const found = meta.coffee_roles?.find((option) => option.value === role);
+      if (found) return found.label;
+      const fallback = FALLBACK_META[language].coffee_roles.find((option) => option.value === role);
+      return fallback ? fallback.label : role;
+    },
+    [meta.coffee_roles, language],
+  );
+
+  const coffeeRoleDescription = useCallback(
+    (role: CoffeeRole | string) => {
+      const found = meta.coffee_roles?.find((option) => option.value === role);
+      if (found) return found.description;
+      const fallback = FALLBACK_META[language].coffee_roles.find((option) => option.value === role);
+      return fallback ? fallback.description : "";
+    },
+    [meta.coffee_roles, language],
+  );
+
+  const activeGroup = profile?.active_group ?? null;
+  const memberships = useMemo(() => profile?.memberships ?? [], [profile?.memberships]);
+  const activeMembership = useMemo(() => {
+    if (profile?.active_membership) return profile.active_membership;
+    if (!activeGroup) return null;
+    return memberships.find((m) => m.group_id === activeGroup.id) ?? null;
+  }, [profile?.active_membership, activeGroup, memberships]);
+
+  const pendingInvitesCount = profile?.pending_invites_count ?? 0;
+  const isPlatformAdmin = Boolean(profile?.is_platform_admin);
+  const isActiveGroupArchived = Boolean(activeGroup && !activeGroup.is_active);
+  const isGroupOwner = activeMembership?.group_role === "owner";
+  const isGroupOwnerOrAdmin =
+    activeMembership?.group_role === "owner" || activeMembership?.group_role === "admin";
+
+  const hasCoffeeRole = useCallback(
+    (role: CoffeeRole) => Boolean(activeMembership?.coffee_roles?.includes(role)),
+    [activeMembership],
+  );
+
+  const canCreateCoffee = Boolean(activeGroup?.is_active && hasCoffeeRole("coffee_dealer"));
+  const canCreateBrew = Boolean(activeGroup?.is_active && hasCoffeeRole("coffee_brewer"));
+  const canTaste = Boolean(activeGroup?.is_active && hasCoffeeRole("coffee_taster"));
+
+  // Subscribe to Realtime only for active groups (archived groups return zero RLS rows).
   const { status: realtimeStatus, ticks: realtimeTicks } = useGroupRealtime(
-    profile?.default_group.id,
+    activeGroup?.is_active ? activeGroup.id : null,
   );
 
   const emailVerificationRequired = Boolean(
@@ -410,6 +586,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       grindSizeLabel,
       milkTypeLabel,
       knowledgeLevelLabel,
+      groupRoleLabel,
+      groupRoleDescription,
+      coffeeRoleLabel,
+      coffeeRoleDescription,
       firebaseConfigured: isFirebaseConfigured(),
       authLoading,
       firebaseUser,
@@ -417,6 +597,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       reloadVerificationStatus,
       profile,
       profileError,
+      activeGroup,
+      activeMembership,
+      memberships,
+      pendingInvitesCount,
+      isPlatformAdmin,
+      isActiveGroupArchived,
+      hasCoffeeRole,
+      isGroupOwner,
+      isGroupOwnerOrAdmin,
+      canCreateCoffee,
+      canCreateBrew,
+      canTaste,
+      switchActiveGroup,
       refreshProfile: loadProfile,
       updateProfile,
       setKnowledgeLevel,
@@ -431,12 +624,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       grindSizeLabel,
       milkTypeLabel,
       knowledgeLevelLabel,
+      groupRoleLabel,
+      groupRoleDescription,
+      coffeeRoleLabel,
+      coffeeRoleDescription,
       authLoading,
       firebaseUser,
       emailVerificationRequired,
       reloadVerificationStatus,
       profile,
       profileError,
+      activeGroup,
+      activeMembership,
+      memberships,
+      pendingInvitesCount,
+      isPlatformAdmin,
+      isActiveGroupArchived,
+      hasCoffeeRole,
+      isGroupOwner,
+      isGroupOwnerOrAdmin,
+      canCreateCoffee,
+      canCreateBrew,
+      canTaste,
+      switchActiveGroup,
       loadProfile,
       updateProfile,
       setKnowledgeLevel,

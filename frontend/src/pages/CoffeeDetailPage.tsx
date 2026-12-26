@@ -29,7 +29,15 @@ export function CoffeeDetailPage() {
   const { coffeeId } = useParams<{ coffeeId: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { profile, language, grindSizeLabel, milkTypeLabel, realtimeTicks } = useApp();
+  const {
+    language,
+    grindSizeLabel,
+    milkTypeLabel,
+    realtimeTicks,
+    activeGroup,
+    canCreateBrew,
+    isActiveGroupArchived,
+  } = useApp();
 
   const [detail, setDetail] = useState<CoffeeDetailOut | null>(null);
   const [allCoffees, setAllCoffees] = useState<CoffeeOut[]>([]);
@@ -86,6 +94,7 @@ export function CoffeeDetailPage() {
     realtimeTicks.coffees,
     realtimeTicks.brews,
     realtimeTicks.tastings,
+    activeGroup?.id,
   ]);
 
   if (loading && !detail) {
@@ -119,7 +128,7 @@ export function CoffeeDetailPage() {
     );
   }
 
-  const isOwner = profile?.id === detail.created_by.id;
+  const canEditCoffee = detail.can_edit && !isActiveGroupArchived;
   const bagUrl = getStoragePublicUrl(detail.bag_image_path);
   const hasFilters = Boolean(
     searchInput.trim() || methodFilter || grindFilter || fromDate || toDate,
@@ -241,14 +250,15 @@ export function CoffeeDetailPage() {
             <div className="mt-6 flex flex-wrap items-center gap-2.5 border-t border-stone-border pt-4">
               <button
                 type="button"
+                disabled={!canCreateBrew}
                 onClick={() => setBrewModalOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-terracotta-dark"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-terracotta-dark disabled:cursor-not-allowed disabled:opacity-55"
               >
                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                 {t("coffees.logBrewForCoffee")}
               </button>
 
-              {isOwner && (
+              {canEditCoffee && (
                 <>
                   <button
                     type="button"
@@ -305,7 +315,7 @@ export function CoffeeDetailPage() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-crema/45 bg-crema-soft px-5 py-4 text-xs text-roast"
         >
           <p className="font-semibold">{conflictMessage}</p>
-          {detail.is_active && isOwner && (
+          {detail.is_active && canEditCoffee && (
             <button
               type="button"
               disabled={mutating}

@@ -82,6 +82,8 @@ describe("GuidedTastingPanel (Google ADK dynamic questions)", () => {
       knowledge_levels: [
         { level: 3, tier: "intermediate", label: "Intermedio" },
       ],
+      group_roles: [],
+      coffee_roles: [],
     }));
 
     const questionsSpy = vi

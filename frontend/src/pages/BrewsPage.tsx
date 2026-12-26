@@ -14,7 +14,15 @@ import { formatDate, formatNumber } from "../utils/format";
 
 export function BrewsPage() {
   const { t } = useTranslation();
-  const { language, grindSizeLabel, milkTypeLabel, realtimeTicks } = useApp();
+  const {
+    language,
+    grindSizeLabel,
+    milkTypeLabel,
+    realtimeTicks,
+    activeGroup,
+    canCreateBrew,
+    isActiveGroupArchived,
+  } = useApp();
 
   const [brews, setBrews] = useState<BrewRoundOut[]>([]);
   const [coffees, setCoffees] = useState<CoffeeOut[]>([]);
@@ -53,6 +61,7 @@ export function BrewsPage() {
     realtimeTicks.brews,
     realtimeTicks.tastings,
     realtimeTicks.coffees,
+    activeGroup?.id,
   ]);
 
   const coffeeById = useMemo(() => {
@@ -75,14 +84,22 @@ export function BrewsPage() {
           <p className="mt-1 text-sm text-hazelnut">{t("brews.subtitle")}</p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalOpen(true)}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-terracotta-dark"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {t("brews.newBrew")}
-        </button>
+        <div className="flex flex-col items-end gap-1">
+          <button
+            type="button"
+            disabled={!canCreateBrew}
+            onClick={() => setModalOpen(true)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-terracotta px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-terracotta-dark disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {t("brews.newBrew")}
+          </button>
+          {!canCreateBrew && (
+            <p className="text-[11px] font-medium text-hazelnut">
+              {isActiveGroupArchived ? t("roles.archivedReadOnly") : t("roles.needCoffeeBrewer")}
+            </p>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-stone-border bg-white p-3.5 shadow-2xs">
