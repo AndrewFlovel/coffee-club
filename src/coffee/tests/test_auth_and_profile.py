@@ -217,6 +217,9 @@ def test_first_authenticated_request_provisions_profile_with_claims(
     assert payload["knowledge_level"] == 0
     assert payload["is_platform_admin"] is False
     assert payload["active_group"] is None
+    assert payload["active_membership"] is None
+    assert payload["memberships"] == []
+    assert payload["pending_invites_count"] == 0
     assert "default_group" not in payload
     assert "created_at" in payload
     assert "updated_at" in payload
@@ -654,3 +657,159 @@ def test_enforce_email_verification_setting_can_be_disabled(
 
     assert response.status_code == 200
     assert UserProfile.objects.filter(firebase_uid="uid-verification-off").count() == 1
+
+
+@pytest.mark.django_db
+def test_me_includes_memberships_active_membership_and_pending_invite_count(
+    client, auth_headers_factory
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from coffee.models import InviteType
+
+    group_a = Group.objects.create(name="Group A", slug="me-group-a")
+    group_b = Group.objects.create(name="Group B", slug="me-group-b", is_active=False)
+    group_c = Group.objects.create(name="Group C", slug="me-group-c")
+    group_d = Group.objects.create(name="Group D", slug="me-group-d", is_active=False)
+
+    headers = auth_headers_factory(
+        uid="uid-me-multi",
+        email="Me.Multi@example.com",
+        name="Me Multi",
+        group=group_a,
+        group_role=GroupRole.OWNER,
+        coffee_roles=["coffee_dealer", "coffee_taster"],
+    )
+    user = UserProfile.objects.get(firebase_uid="uid-me-multi")
+    GroupMembership.objects.create(
+        group=group_b,
+        user=user,
+        group_role=GroupRole.MEMBER,
+        coffee_roles=["coffee_taster"],
+    )
+    # Counted: active email invite for group_c
+    GroupInvite.objects.create(
+        group=group_c,
+        invite_type=InviteType.EMAIL,
+        invited_email="me.multi@example.com",
+        max_uses=1,
+        expires_at=timezone.now() + timedelta(days=3),
+    )
+    # Excluded: archived group, expired, revoked, declined, already member, link invite
+    GroupInvite.objects.create(
+        group=group_d,
+        invite_type=InviteType.EMAIL,
+        invited_email="me.multi@example.com",
+        max_uses=1,
+    )
+    GroupInvite.objects.create(
+        group=group_c,
+        invite_type=InviteType.EMAIL,
+        invited_email="me.multi@example.com",
+        max_uses=1,
+        expires_at=timezone.now() - timedelta(hours=1),
+    )
+    GroupInvite.objects.create(
+        group=group_c,
+        invite_type=InviteType.EMAIL,
+        invited_email="me.multi@example.com",
+        max_uses=1,
+        revoked_at=timezone.now(),
+    )
+    GroupInvite.objects.create(
+        group=group_c,
+        invite_type=InviteType.EMAIL,
+        invited_email="me.multi@example.com",
+        max_uses=1,
+        declined_at=timezone.now(),
+    )
+    GroupInvite.objects.create(
+        group=group_a,
+        invite_type=InviteType.EMAIL,
+        invited_email="me.multi@example.com",
+        max_uses=1,
+    )
+    GroupInvite.objects.create(
+        group=group_c,
+        invite_type=InviteType.LINK,
+    )
+
+    res = client.get("/api/v1/me", **headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["pending_invites_count"] == 1
+    assert data["active_group"]["id"] == str(group_a.id)
+    assert data["active_membership"]["group_id"] == str(group_a.id)
+    assert data["active_membership"]["group_role"] == "owner"
+    assert data["active_membership"]["coffee_roles"] == ["coffee_dealer", "coffee_taster"]
+    assert data["active_membership"]["member_count"] == 1
+    assert [m["group_id"] for m in data["memberships"]] == [str(group_a.id), str(group_b.id)]
+
+
+@pytest.mark.django_db
+def test_patch_me_switches_active_group_id_and_enforces_membership(client, auth_headers_factory):
+    from uuid import uuid4
+
+    group_active = Group.objects.create(name="Active Club", slug="patch-active")
+    group_archived = Group.objects.create(
+        name="Archived Club", slug="patch-archived", is_active=False
+    )
+    group_outsider = Group.objects.create(name="Outsider Club", slug="patch-outsider")
+
+    headers = auth_headers_factory(
+        uid="uid-switch",
+        email="switch@example.com",
+        name="Switch User",
+        group=group_active,
+    )
+    user = UserProfile.objects.get(firebase_uid="uid-switch")
+    GroupMembership.objects.create(
+        group=group_archived,
+        user=user,
+        group_role=GroupRole.MEMBER,
+        coffee_roles=all_coffee_roles(),
+    )
+
+    # Can switch to archived group user belongs to
+    switch_arch = client.patch(
+        "/api/v1/me",
+        data={"active_group_id": str(group_archived.id)},
+        content_type="application/json",
+        **headers,
+    )
+    assert switch_arch.status_code == 200
+    assert switch_arch.json()["active_group"]["id"] == str(group_archived.id)
+    assert switch_arch.json()["active_group"]["is_active"] is False
+    assert switch_arch.json()["active_membership"]["group_id"] == str(group_archived.id)
+
+    # Can switch back to active group
+    switch_back = client.patch(
+        "/api/v1/me",
+        data={"active_group_id": str(group_active.id)},
+        content_type="application/json",
+        **headers,
+    )
+    assert switch_back.status_code == 200
+    assert switch_back.json()["active_group"]["id"] == str(group_active.id)
+
+    # Non-member group or non-existent UUID -> 403 group_membership_required
+    for forbidden_id in (str(group_outsider.id), str(uuid4())):
+        res = client.patch(
+            "/api/v1/me",
+            data={"active_group_id": forbidden_id},
+            content_type="application/json",
+            **headers,
+        )
+        assert res.status_code == 403
+        assert res.json()["code"] == "group_membership_required"
+
+    # Explicit null -> 422
+    null_res = client.patch(
+        "/api/v1/me",
+        data={"active_group_id": None},
+        content_type="application/json",
+        **headers,
+    )
+    assert null_res.status_code == 422

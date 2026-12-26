@@ -92,6 +92,40 @@ def test_meta_endpoint_defaults_to_spanish_and_switches_to_english(client):
     assert {"label": "Capuchino", "category": "milk"} in es_payload["drink_preparations"]
     assert {"label": "Latte frío", "category": "specialty"} in es_payload["drink_preparations"]
     assert len(es_payload["drink_preparations"]) == 13
+    assert es_payload["group_roles"] == [
+        {
+            "value": "owner",
+            "label": "Propietario",
+            "description": "Control total del grupo, miembros y archivo.",
+        },
+        {
+            "value": "admin",
+            "label": "Administrador",
+            "description": "Invita miembros, asigna roles de café y modera contenido.",
+        },
+        {
+            "value": "member",
+            "label": "Miembro",
+            "description": "Lee el historial y actúa según sus roles de café.",
+        },
+    ]
+    assert es_payload["coffee_roles"] == [
+        {
+            "value": "coffee_dealer",
+            "label": "Proveedor de Café",
+            "description": "Registra y gestiona sus cafés de la semana.",
+        },
+        {
+            "value": "coffee_brewer",
+            "label": "Preparador / Barista",
+            "description": "Registra y gestiona sus rondas de preparación.",
+        },
+        {
+            "value": "coffee_taster",
+            "label": "Catador",
+            "description": "Registra catas y usa la cata guiada por IA.",
+        },
+    ]
 
     en_res = client.get("/api/v1/meta", HTTP_ACCEPT_LANGUAGE="en-US,en;q=0.9")
     assert en_res.status_code == 200
@@ -115,6 +149,40 @@ def test_meta_endpoint_defaults_to_spanish_and_switches_to_english(client):
     ]
     assert {"label": "Cappuccino", "category": "milk"} in en_payload["drink_preparations"]
     assert {"label": "Iced Latte", "category": "specialty"} in en_payload["drink_preparations"]
+    assert en_payload["group_roles"] == [
+        {
+            "value": "owner",
+            "label": "Owner",
+            "description": "Full control over group settings, members, and archiving.",
+        },
+        {
+            "value": "admin",
+            "label": "Admin",
+            "description": "Invites members, assigns coffee roles, and moderates content.",
+        },
+        {
+            "value": "member",
+            "label": "Member",
+            "description": "Reads group history and participates based on assigned coffee roles.",
+        },
+    ]
+    assert en_payload["coffee_roles"] == [
+        {
+            "value": "coffee_dealer",
+            "label": "Coffee Dealer",
+            "description": "Creates and manages their own coffees of the week.",
+        },
+        {
+            "value": "coffee_brewer",
+            "label": "Coffee Brewer",
+            "description": "Creates and manages their own brewing rounds.",
+        },
+        {
+            "value": "coffee_taster",
+            "label": "Coffee Taster",
+            "description": "Logs cup tastings and uses the AI-guided tasting flow.",
+        },
+    ]
 
     fallback_res = client.get("/api/v1/meta", HTTP_ACCEPT_LANGUAGE="fr-FR,fr;q=0.9")
     assert fallback_res.status_code == 200
@@ -191,6 +259,8 @@ def test_create_brew_returns_201_calculates_ratio_and_preserves_image_path(
         "total_cups",
         "tasting_count",
         "average_rating",
+        "can_edit",
+        "can_delete",
         "created_at",
         "updated_at",
     }
@@ -541,6 +611,7 @@ def test_delete_brew_enforces_ownership_and_deletes_coffee_after_unblocking(
     # Real (unmocked) 409 Conflict when deleting coffee with an existing brew round
     conflict_es = client.delete(f"/api/v1/coffees/{coffee['id']}", **alice_headers)
     assert conflict_es.status_code == 409
+    assert conflict_es.json()["code"] == "coffee_delete_conflict"
     assert "is_active=false" in conflict_es.json()["detail"]
     assert "No se puede eliminar" in conflict_es.json()["detail"]
 
@@ -550,6 +621,7 @@ def test_delete_brew_enforces_ownership_and_deletes_coffee_after_unblocking(
         **alice_headers,
     )
     assert conflict_en.status_code == 409
+    assert conflict_en.json()["code"] == "coffee_delete_conflict"
     assert "Cannot delete coffee with existing brew rounds" in conflict_en.json()["detail"]
 
     # Alice cannot delete Bob's brew round

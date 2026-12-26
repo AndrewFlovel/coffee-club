@@ -703,6 +703,7 @@ def test_delete_coffee_owner_non_owner_and_409_protected_error(client, alice_hea
     ):
         conflict = client.delete(f"/api/v1/coffees/{coffee_id}", **alice_headers)
     assert conflict.status_code == 409
+    assert conflict.json()["code"] == "coffee_delete_conflict"
     assert "is_active=false" in conflict.json()["detail"]
     assert CoffeeOfTheWeek.objects.filter(id=coffee_id).exists()
 

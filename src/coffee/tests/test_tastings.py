@@ -449,5 +449,10 @@ def test_openapi_schema_exposes_tasting_endpoints_and_schemas(client):
     assert "200" in operations["put"]["responses"]
     assert "204" in operations["delete"]["responses"]
 
+    moderation_path = "/api/v1/brews/{brew_id}/tastings/{tasting_id}"
+    assert moderation_path in schema["paths"]
+    assert "delete" in schema["paths"][moderation_path]
+    assert "204" in schema["paths"][moderation_path]["delete"]["responses"]
+
     for schema_name in ("CupTastingUpsertIn", "CupTastingOut", "BrewRoundDetailOut"):
         assert schema_name in schema["components"]["schemas"]

@@ -39,6 +39,36 @@ KNOWLEDGE_LEVEL_LABELS: dict[int, tuple[str, str]] = {
     ),
 }
 
+GROUP_ROLE_DESCRIPTIONS: dict[str, tuple[str, str]] = {
+    "owner": (
+        "Control total del grupo, miembros y archivo.",
+        "Full control over group settings, members, and archiving.",
+    ),
+    "admin": (
+        "Invita miembros, asigna roles de café y modera contenido.",
+        "Invites members, assigns coffee roles, and moderates content.",
+    ),
+    "member": (
+        "Lee el historial y actúa según sus roles de café.",
+        "Reads group history and participates based on assigned coffee roles.",
+    ),
+}
+
+COFFEE_ROLE_DESCRIPTIONS: dict[str, tuple[str, str]] = {
+    "coffee_dealer": (
+        "Registra y gestiona sus cafés de la semana.",
+        "Creates and manages their own coffees of the week.",
+    ),
+    "coffee_brewer": (
+        "Registra y gestiona sus rondas de preparación.",
+        "Creates and manages their own brewing rounds.",
+    ),
+    "coffee_taster": (
+        "Registra catas y usa la cata guiada por IA.",
+        "Logs cup tastings and uses the AI-guided tasting flow.",
+    ),
+}
+
 DRINK_PREPARATION_PRESETS: tuple[tuple[str, str, str], ...] = (
     # Classic milk drinks
     ("Capuchino", "Cappuccino", "milk"),
@@ -121,6 +151,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "group_slug_exists": (
         "Ya existe un grupo con ese identificador (slug).",
         "A group with that slug already exists.",
+    ),
+    "group_slug_invalid": (
+        "No se pudo generar un identificador (slug) válido para el grupo.",
+        "Could not generate a valid group slug.",
     ),
     "invite_expired": (
         "Esta invitación ha expirado.",
@@ -255,3 +289,15 @@ def get_drink_preparation_presets(*, lang: str | None = None) -> list[dict[str, 
         {"label": translate(es_label, en_label, lang=lang), "category": category}
         for es_label, en_label, category in DRINK_PREPARATION_PRESETS
     ]
+
+
+def get_group_role_description(role: str, *, lang: str | None = None) -> str:
+    """Return a localized description for a GroupRole value."""
+    es_text, en_text = GROUP_ROLE_DESCRIPTIONS[role]
+    return translate(es_text, en_text, lang=lang)
+
+
+def get_coffee_role_description(role: str, *, lang: str | None = None) -> str:
+    """Return a localized description for a CoffeeRole value."""
+    es_text, en_text = COFFEE_ROLE_DESCRIPTIONS[role]
+    return translate(es_text, en_text, lang=lang)

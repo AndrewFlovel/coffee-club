@@ -1,10 +1,13 @@
 """Pydantic/Ninja schemas for Specialty Coffee Group Tracker."""
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from ninja import Schema
 from pydantic import (
     AnyHttpUrl,
@@ -15,8 +18,18 @@ from pydantic import (
     model_validator,
 )
 
-from coffee.models import GrindSize, Language, MilkType
+from coffee.models import (
+    COFFEE_ROLE_ORDER,
+    CoffeeRole,
+    GrindSize,
+    GroupRole,
+    InviteType,
+    Language,
+    MilkType,
+)
 from coffee.services.storage import UploadBucket, UploadContentType
+
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def _strip_blank_to_none(value: object) -> object:
@@ -26,10 +39,35 @@ def _strip_blank_to_none(value: object) -> object:
     return value
 
 
+def _validate_email_address(value: str, field_name: str = "email") -> str:
+    cleaned = value.strip().lower()
+    if not cleaned:
+        raise ValueError(f"{field_name} must not be blank")
+    try:
+        validate_email(cleaned)
+    except DjangoValidationError as exc:
+        raise ValueError(f"{field_name} must be a valid email address") from exc
+    return cleaned
+
+
+def _normalize_coffee_role_list(roles: list[CoffeeRole]) -> list[CoffeeRole]:
+    seen = {role.value if isinstance(role, CoffeeRole) else str(role) for role in roles}
+    return [CoffeeRole(role) for role in COFFEE_ROLE_ORDER if role in seen]
+
+
+def _validate_slug(value: str) -> str:
+    cleaned = value.strip().lower()
+    if not cleaned or len(cleaned) > 140 or not _SLUG_RE.match(cleaned):
+        raise ValueError("slug must contain lowercase letters, numbers, and hyphens only")
+    return cleaned
+
+
 GrindSizeQuery = Annotated[GrindSize | None, BeforeValidator(_strip_blank_to_none)]
 DrinkPreparationCategory = Literal["milk", "specialty"]
 KnowledgeTier = Literal["beginner", "intermediate", "advanced"]
 QuestionInputType = Literal["single_select", "multi_select", "open"]
+InviteStatus = Literal["active", "expired", "exhausted", "revoked", "declined"]
+AssignableInviteGroupRole = Literal["member", "admin"]
 
 
 def resolve_knowledge_tier(knowledge_level: int) -> KnowledgeTier:
@@ -55,6 +93,15 @@ class UserSummaryOut(Schema):
     avatar_url: str | None = None
 
 
+class MyGroupMembershipOut(Schema):
+    group_id: UUID
+    group: GroupOut
+    group_role: GroupRole
+    coffee_roles: list[CoffeeRole]
+    member_count: int = 0
+    joined_at: datetime
+
+
 class UserProfileOut(Schema):
     id: UUID
     firebase_uid: str
@@ -65,6 +112,9 @@ class UserProfileOut(Schema):
     knowledge_level: int = Field(default=0, ge=0, le=5)
     is_platform_admin: bool = False
     active_group: GroupOut | None = None
+    active_membership: MyGroupMembershipOut | None = None
+    memberships: list[MyGroupMembershipOut] = Field(default_factory=list)
+    pending_invites_count: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -74,6 +124,7 @@ class UserProfileUpdateIn(Schema):
     avatar_url: AnyHttpUrl | None = None
     preferred_language: Language | None = None
     knowledge_level: int | None = Field(default=None, ge=0, le=5)
+    active_group_id: UUID | None = None
 
     @field_validator("knowledge_level", mode="before")
     @classmethod
@@ -101,7 +152,12 @@ class UserProfileUpdateIn(Schema):
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self) -> "UserProfileUpdateIn":
-        for field_name in ("display_name", "preferred_language", "knowledge_level"):
+        for field_name in (
+            "display_name",
+            "preferred_language",
+            "knowledge_level",
+            "active_group_id",
+        ):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null")
         return self
@@ -115,6 +171,12 @@ class LanguageOptionOut(Schema):
 class ChoiceOptionOut(Schema):
     value: str
     label: str
+
+
+class RoleOptionOut(Schema):
+    value: str
+    label: str
+    description: str
 
 
 class DrinkPreparationOptionOut(Schema):
@@ -136,6 +198,259 @@ class ApiMetaOut(Schema):
     milk_types: list[ChoiceOptionOut] = Field(default_factory=list)
     drink_preparations: list[DrinkPreparationOptionOut] = Field(default_factory=list)
     knowledge_levels: list[KnowledgeLevelOptionOut] = Field(default_factory=list)
+    group_roles: list[RoleOptionOut] = Field(default_factory=list)
+    coffee_roles: list[RoleOptionOut] = Field(default_factory=list)
+
+
+class GroupCreateIn(Schema):
+    name: str = Field(..., min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=140)
+    description: str = Field(default="", max_length=1000)
+    owner_email: str | None = Field(default=None, max_length=254)
+    initial_owner_coffee_roles: list[CoffeeRole] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("name must not be blank")
+        return cleaned
+
+    @field_validator("slug")
+    @classmethod
+    def validate_optional_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_slug(value)
+
+    @field_validator("description")
+    @classmethod
+    def clean_description(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("owner_email")
+    @classmethod
+    def validate_optional_owner_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_email_address(value, "owner_email")
+
+    @field_validator("initial_owner_coffee_roles")
+    @classmethod
+    def normalize_initial_coffee_roles(
+        cls,
+        value: list[CoffeeRole] | None,
+    ) -> list[CoffeeRole] | None:
+        if value is None:
+            return None
+        return _normalize_coffee_role_list(value)
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self) -> "GroupCreateIn":
+        for field_name in ("name", "description", "initial_owner_coffee_roles"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
+class GroupPatchIn(Schema):
+    name: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("name must not be blank")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def clean_optional_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self) -> "GroupPatchIn":
+        for field_name in ("name", "description", "is_active"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
+class GroupDetailOut(GroupOut):
+    member_count: int = 0
+    owner_count: int = 0
+    created_by: UserSummaryOut | None = None
+    my_membership: MyGroupMembershipOut | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class GroupMemberOut(Schema):
+    id: UUID
+    group_id: UUID
+    user: UserSummaryOut
+    email: str
+    group_role: GroupRole
+    coffee_roles: list[CoffeeRole]
+    invited_by: UserSummaryOut | None = None
+    joined_at: datetime
+    updated_at: datetime
+
+
+class GroupMemberPatchIn(Schema):
+    group_role: GroupRole | None = None
+    coffee_roles: list[CoffeeRole] | None = None
+
+    @field_validator("coffee_roles")
+    @classmethod
+    def normalize_roles(cls, value: list[CoffeeRole] | None) -> list[CoffeeRole] | None:
+        if value is None:
+            return None
+        return _normalize_coffee_role_list(value)
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self) -> "GroupMemberPatchIn":
+        for field_name in ("group_role", "coffee_roles"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
+class GroupInviteCreateIn(Schema):
+    invite_type: InviteType = InviteType.LINK
+    invited_email: str | None = Field(default=None, max_length=254)
+    assigned_group_role: AssignableInviteGroupRole = "member"
+    assigned_coffee_roles: list[CoffeeRole] = Field(
+        default_factory=lambda: [CoffeeRole.COFFEE_TASTER]
+    )
+    max_uses: int | None = Field(default=None, ge=1)
+    expires_in_days: int | None = Field(default=7, ge=1, le=365)
+
+    @field_validator("max_uses", "expires_in_days", mode="before")
+    @classmethod
+    def reject_booleans(cls, value: object, info: ValidationInfo) -> object:
+        if isinstance(value, bool):
+            raise ValueError(f"{info.field_name} must be an integer")
+        return value
+
+    @field_validator("invited_email")
+    @classmethod
+    def validate_optional_invited_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_email_address(value, "invited_email")
+
+    @field_validator("assigned_coffee_roles")
+    @classmethod
+    def normalize_assigned_roles(cls, value: list[CoffeeRole]) -> list[CoffeeRole]:
+        return _normalize_coffee_role_list(value)
+
+    @model_validator(mode="after")
+    def validate_invite_type_rules(self) -> "GroupInviteCreateIn":
+        for field_name in ("invite_type", "assigned_group_role", "assigned_coffee_roles"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+
+        if self.invite_type == InviteType.EMAIL:
+            if not self.invited_email:
+                raise ValueError("invited_email is required for email invites")
+            self.max_uses = 1
+        elif self.invite_type == InviteType.LINK and self.invited_email is not None:
+            raise ValueError("invited_email must be null for link invites")
+
+        return self
+
+
+class GroupInviteOut(Schema):
+    id: UUID
+    group_id: UUID
+    code: str
+    join_path: str
+    invite_type: InviteType
+    invited_email: str | None = None
+    assigned_group_role: GroupRole
+    assigned_coffee_roles: list[CoffeeRole]
+    max_uses: int | None = None
+    use_count: int
+    status: InviteStatus
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    declined_at: datetime | None = None
+    created_by: UserSummaryOut | None = None
+    created_at: datetime
+
+
+class PendingInviteOut(Schema):
+    id: UUID
+    code: str
+    join_path: str
+    group: GroupOut
+    assigned_group_role: GroupRole
+    assigned_coffee_roles: list[CoffeeRole]
+    expires_at: datetime | None = None
+    invited_by: UserSummaryOut | None = None
+    created_at: datetime
+
+
+class InvitePreviewOut(Schema):
+    id: UUID
+    code: str
+    invite_type: InviteType
+    group: GroupOut
+    member_count: int = 0
+    assigned_group_role: GroupRole
+    assigned_coffee_roles: list[CoffeeRole]
+    status: InviteStatus
+    expires_at: datetime | None = None
+    invited_by: UserSummaryOut | None = None
+    already_member: bool = False
+
+
+class PlatformGroupSummaryOut(GroupOut):
+    member_count: int = 0
+    owner_count: int = 0
+    created_by: UserSummaryOut | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AssignGroupOwnerIn(Schema):
+    email: str | None = Field(default=None, max_length=254)
+    user_id: UUID | None = None
+    coffee_roles: list[CoffeeRole] | None = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_optional_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_email_address(value, "email")
+
+    @field_validator("coffee_roles")
+    @classmethod
+    def normalize_owner_coffee_roles(
+        cls,
+        value: list[CoffeeRole] | None,
+    ) -> list[CoffeeRole] | None:
+        if value is None:
+            return None
+        return _normalize_coffee_role_list(value)
+
+    @model_validator(mode="after")
+    def validate_target_identifier(self) -> "AssignGroupOwnerIn":
+        if "coffee_roles" in self.model_fields_set and self.coffee_roles is None:
+            raise ValueError("coffee_roles cannot be null")
+        if self.email is None and self.user_id is None:
+            raise ValueError("Either email or user_id is required")
+        return self
 
 
 class SignedUploadIn(Schema):
@@ -346,6 +661,8 @@ class BrewRoundOut(Schema):
     total_cups: int = 0
     tasting_count: int = 0
     average_rating: float | None = None
+    can_edit: bool = False
+    can_delete: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -565,6 +882,7 @@ class CoffeeFiltersOut(Schema):
 
 class CoffeeDetailOut(CoffeeOut):
     brew_count: int = 0
+    can_edit: bool
     can_delete: bool
     filters: CoffeeFiltersOut
     participated_brews: list[BrewRoundOut] = Field(default_factory=list)

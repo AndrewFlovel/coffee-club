@@ -454,11 +454,11 @@ flowchart LR
 **Goal:** Deliver full REST APIs for Platform Admin group creation/owner recovery, group settings/archiving, member management, shareable link/code invites, and in-app email-targeted pending invites.
 
 ### Tasks
-- [ ] Extend `GET /api/v1/meta` with localized `group_roles` and `coffee_roles` (`RoleOptionOut`), and update `GET/PATCH /api/v1/me` (`is_platform_admin`, `active_group`, `active_membership`, `memberships`, `pending_invites_count`, `active_group_id`).
-- [ ] Implement `/api/v1/groups/*` endpoints (`GET /groups`, `POST /groups` [Platform Admin only], `GET/PATCH /groups/{group_id}`, `GET /groups/{group_id}/members`, `PATCH/DELETE /groups/{group_id}/members/{user_id}`, `DELETE /groups/{group_id}/members/me`) with atomic last-owner `select_for_update()` guard (`409 last_owner_required`) and active-group auto-fallback.
-- [ ] Implement invitation endpoints (`/api/v1/groups/{group_id}/invites` CRUD, `GET /api/v1/invites/pending`, `GET /api/v1/invites/{code}/preview`, `POST /api/v1/invites/{code}/accept` with atomic `select_for_update()`, `POST /api/v1/invites/{invite_id}/decline`).
-- [ ] Implement Platform Admin endpoints (`GET /api/v1/admin/groups`, `POST /api/v1/admin/groups/{group_id}/owners`).
-- [ ] Add comprehensive pytest suites in `src/coffee/tests/{test_groups.py, test_invites.py}` covering permissions, expiry/revocation/exhaustion/email-mismatch/decline, atomic acceptance, archived group lock, and last-owner race guard.
+- [x] Extend `GET /api/v1/meta` with localized `group_roles` and `coffee_roles` (`RoleOptionOut`), and update `GET/PATCH /api/v1/me` (`is_platform_admin`, `active_group`, `active_membership`, `memberships`, `pending_invites_count`, `active_group_id`).
+- [x] Implement `/api/v1/groups/*` endpoints (`GET /groups`, `POST /groups` [Platform Admin only], `GET/PATCH /groups/{group_id}`, `GET /groups/{group_id}/members`, `PATCH/DELETE /groups/{group_id}/members/{user_id}`, `DELETE /groups/{group_id}/members/me`) with atomic last-owner `select_for_update()` guard (`409 last_owner_required`) and active-group auto-fallback.
+- [x] Implement invitation endpoints (`/api/v1/groups/{group_id}/invites` CRUD, `GET /api/v1/invites/pending`, `GET /api/v1/invites/{code}/preview`, `POST /api/v1/invites/{code}/accept` with atomic `select_for_update()`, `POST /api/v1/invites/{invite_id}/decline`).
+- [x] Implement Platform Admin endpoints (`GET /api/v1/admin/groups`, `POST /api/v1/admin/groups/{group_id}/owners`).
+- [x] Add comprehensive pytest suites in `src/coffee/tests/{test_groups.py, test_invites.py}` covering permissions, expiry/revocation/exhaustion/email-mismatch/decline, atomic acceptance, archived group lock, and last-owner race guard.
 
 ### Files Created / Updated
 - `src/coffee/{i18n.py, schemas.py, api.py, services/groups.py}`
@@ -475,11 +475,11 @@ flowchart LR
 **Goal:** Enforce `GroupRole` (`owner`/`admin`/`member`) × `CoffeeRole` (`coffee_dealer`/`coffee_brewer`/`coffee_taster`) across all domain APIs, upload signing, and ADK guided tasting endpoints, plus add Owner/Admin moderation controls.
 
 ### Tasks
-- [ ] Add reusable RBAC guard helpers in `src/coffee/services/groups.py` (`require_group_role`, `require_coffee_role`, `require_can_mutate_coffee`, `require_can_mutate_brew`, `require_can_upload_bucket`).
-- [ ] Wire RBAC guards into `/api/v1/uploads/signed-url` (`coffee-bags` vs `brew-logs`), `/api/v1/coffees*`, `/api/v1/brews*`, `/api/v1/brews/{brew_id}/tastings/me`, and `/api/v1/brews/{brew_id}/tastings/agent/{questions,submit}`, ensuring `require_active=False` on reads and `require_active=True` on mutations (`403 group_archived`).
-- [ ] Add Owner/Admin moderation endpoint `DELETE /api/v1/brews/{brew_id}/tastings/{tasting_id}`.
-- [ ] Add `can_edit` (and updated `can_delete`) flags on `CoffeeDetailOut` and `BrewRoundOut` to drive clean role-gated UI controls.
-- [ ] Add `src/coffee/tests/test_rbac.py` covering every row of the Section 5.2 Permission Matrix in `specs/v2.0_technical_specification.md`.
+- [x] Add reusable RBAC guard helpers in `src/coffee/services/groups.py` (`require_group_role`, `require_coffee_role`, `require_can_mutate_coffee`, `require_can_mutate_brew`, `require_can_upload_bucket`).
+- [x] Wire RBAC guards into `/api/v1/uploads/signed-url` (`coffee-bags` vs `brew-logs`), `/api/v1/coffees*`, `/api/v1/brews*`, `/api/v1/brews/{brew_id}/tastings/me`, and `/api/v1/brews/{brew_id}/tastings/agent/{questions,submit}`, ensuring `require_active=False` on reads and `require_active=True` on mutations (`403 group_archived`).
+- [x] Add Owner/Admin moderation endpoint `DELETE /api/v1/brews/{brew_id}/tastings/{tasting_id}`.
+- [x] Add `can_edit` (and updated `can_delete`) flags on `CoffeeDetailOut` and `BrewRoundOut` to drive clean role-gated UI controls.
+- [x] Add `src/coffee/tests/test_rbac.py` covering every row of the Section 5.2 Permission Matrix in `specs/v2.0_technical_specification.md`.
 
 ### Files Created / Updated
 - `src/coffee/{services/groups.py, schemas.py, api.py, i18n.py}`
