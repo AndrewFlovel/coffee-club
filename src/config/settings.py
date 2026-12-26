@@ -154,6 +154,7 @@ CORS_ALLOWED_ORIGINS = configure_cors_allowed_origins(env("CORS_ALLOWED_ORIGINS"
 CORS_ALLOW_HEADERS = [
     *default_headers,
     "accept-language",
+    "x-group-id",
 ]
 CSRF_TRUSTED_ORIGINS = [
     origin.strip() for origin in env.list("CSRF_TRUSTED_ORIGINS", default=[]) if origin.strip()

@@ -66,12 +66,13 @@ def test_production_settings_proxy_and_whitenoise_storage():
 @override_settings(CORS_ALLOWED_ORIGINS=["http://localhost:5173"])
 def test_cors_allows_accept_language_and_authorization_preflight(client):
     assert "accept-language" in prod_settings.CORS_ALLOW_HEADERS
+    assert "x-group-id" in prod_settings.CORS_ALLOW_HEADERS
 
     preflight = client.options(
         "/api/v1/coffees",
         HTTP_ORIGIN="http://localhost:5173",
         HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
-        HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization, accept-language",
+        HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization, accept-language, x-group-id",
     )
     assert preflight.status_code == 200
     assert preflight.headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
@@ -82,6 +83,7 @@ def test_cors_allows_accept_language_and_authorization_preflight(client):
     }
     assert "authorization" in allowed_headers
     assert "accept-language" in allowed_headers
+    assert "x-group-id" in allowed_headers
 
 
 def test_configure_cors_allowed_origins_appends_dev_origins_in_debug_mode():
