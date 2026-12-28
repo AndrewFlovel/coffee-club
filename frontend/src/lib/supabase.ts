@@ -22,8 +22,16 @@ function isPlaceholder(value: string | undefined): boolean {
   );
 }
 
+export function normalizeSupabaseUrl(raw: string | undefined): string {
+  return (raw ?? "")
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/(?:rest|realtime|storage|auth)\/v1$/i, "")
+    .replace(/\/+$/, "");
+}
+
 export function getSupabaseEnv() {
-  const url = (import.meta.env.VITE_SUPABASE_URL ?? "").trim().replace(/\/+$/, "");
+  const url = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
   const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? "").trim();
   return {
     url,
@@ -54,9 +62,9 @@ export function getStoragePublicUrl(
     return null;
   }
 
-  const baseUrl = (supabaseUrlOverride ?? import.meta.env.VITE_SUPABASE_URL ?? "")
-    .trim()
-    .replace(/\/+$/, "");
+  const baseUrl = normalizeSupabaseUrl(
+    supabaseUrlOverride ?? import.meta.env.VITE_SUPABASE_URL,
+  );
   if (isPlaceholder(baseUrl)) {
     return null;
   }

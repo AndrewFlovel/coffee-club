@@ -454,7 +454,7 @@ def update_group_member(
 
     with transaction.atomic():
         target = (
-            GroupMembership.objects.select_for_update()
+            GroupMembership.objects.select_for_update(of=("self",))
             .select_related("user", "invited_by")
             .filter(group_id=group_id, user_id=user_id)
             .first()
@@ -510,7 +510,7 @@ def remove_group_member(request: HttpRequest, group_id: UUID, user_id: UUID) -> 
 
     with transaction.atomic():
         target = (
-            GroupMembership.objects.select_for_update()
+            GroupMembership.objects.select_for_update(of=("self",))
             .select_related("user")
             .filter(group_id=group_id, user_id=user_id)
             .first()
@@ -699,7 +699,7 @@ def accept_invite(request: HttpRequest, code: str) -> MyGroupMembershipOut:
     user: UserProfile = request.auth
     with transaction.atomic():
         invite = (
-            GroupInvite.objects.select_for_update()
+            GroupInvite.objects.select_for_update(of=("self",))
             .select_related("group", "created_by")
             .filter(code=normalized)
             .first()
@@ -738,7 +738,7 @@ def decline_invite(request: HttpRequest, invite_id: UUID) -> Status[None]:
     user: UserProfile = request.auth
     with transaction.atomic():
         invite = (
-            GroupInvite.objects.select_for_update()
+            GroupInvite.objects.select_for_update(of=("self",))
             .select_related("group")
             .filter(id=invite_id)
             .first()
@@ -843,7 +843,7 @@ def admin_assign_group_owner(
 
     with transaction.atomic():
         membership = (
-            GroupMembership.objects.select_for_update()
+            GroupMembership.objects.select_for_update(of=("self",))
             .select_related("user", "invited_by")
             .filter(group_id=group.id, user=target_user)
             .first()

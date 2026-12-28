@@ -239,6 +239,7 @@ def test_pending_invites_preview_and_atomic_accept_flow(client, auth_headers_fac
     ) as lock_spy:
         accepted = client.post(f"/api/v1/invites/{raw_code}/accept", **invitee_h)
     assert lock_spy.called
+    lock_spy.assert_called_with(of=("self",))
     assert accepted.status_code == 200
     acc_data = accepted.json()
     assert acc_data["group_id"] == str(group.id)
