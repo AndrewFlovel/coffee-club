@@ -33,6 +33,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
 
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         if: ${{ vars.GCP_WIF_PROVIDER != '' }}
